@@ -1,0 +1,86 @@
+{
+  "game_minutes_per_second": 1.8,
+  "conception_chance": 0.30,
+  "walk_speed": 16.5,
+  "run_speed": 33.0,
+  "sprint_speed": 49.5,
+  "resident_speed": 15.0,
+  "interaction_range": 10.0,
+  "conversation_range": 16.0,
+  "greeting_friendship": 42.0,
+  "shared_meal_friendship": 110.0,
+  "outing_affection": 65.0,
+  "max_stat": 2000.0,
+  "mood_threshold": 1000.0,
+  "green_affection": 240.0,
+  "red_affection": 1600.0,
+  "max_desire": 500.0,
+  "desire_event_threshold": 300.0,
+  "desire_gain_per_hour": 18.0,
+  "hug_desire_gain_per_hour": 60.0,
+  "desire_decay_per_hour": 6.0,
+  "hunger_per_hour": 6.0,
+  "energy_per_hour": 4.2,
+  "hygiene_per_hour": 3.5,
+  "bladder_per_hour": 7.0,
+  "stale_minutes": 360.0,
+  "wake_hour": 7,
+  "social": {
+    "enabled": true,
+    "hug_invitations": true,
+    "kiss_hold_seconds": 0.0,
+    "interval_minutes": 35,
+    "invitation_minutes": 12,
+    "meet_distance": 15,
+    "friend_gain": 6,
+    "meal_hours": [
+      7,
+      12,
+      18
+    ],
+    "invitations": [
+      "去外面透透气，好吗？",
+      "走呀，一起去逛逛！",
+      "如果你不忙，能陪我走走吗？",
+      "我想出门走走。要一起来吗？"
+    ],
+    "topics": [
+      {
+        "words": [
+          "你好",
+          "早上好",
+          "hello"
+        ],
+        "reply": "你好，{player}。今天想怎么过？"
+      },
+      {
+        "words": [
+          "几点",
+          "时间"
+        ],
+        "reply": "现在是 {time}。"
+      },
+      {
+        "words": [
+          "吃饭",
+          "好饿"
+        ],
+        "reply": "去客厅吧，坐下来一起吃。"
+      },
+      {
+        "words": [
+          "散步",
+          "出去走"
+        ],
+        "reply": "可以呀，邀请我同行吧。"
+      },
+      {
+        "words": [
+          "名字",
+          "你是谁"
+        ],
+        "reply": "我是{name}。"
+      }
+    ]
+  }
+}

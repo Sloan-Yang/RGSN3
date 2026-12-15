@@ -1,0 +1,16 @@
+schema_version = "1.0.0"
+id = "js3_studio"
+version = "1.0.0"
+name = "JS3 Studio"
+tagline = "Open JS3 characters, outfits, scenes and animations"
+maintainer = "JS3 Studio contributors"
+type = "add-on"
+tags = ["Import-Export", "Animation"]
+blender_version_min = "5.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+
+[permissions]
+files = "Read local game assets and export edited XX and PP copies"
+
+[build]
+paths_exclude_pattern = ["__pycache__/", "*.pyc", "*.blend", "*.blend1"]
