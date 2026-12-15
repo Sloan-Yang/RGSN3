@@ -31,11 +31,11 @@ pub(super) fn theme(ctx:&Context){
         s.visuals.widgets.inactive.bg_fill=C::from_rgb(55,74,86);
         s.visuals.widgets.inactive.fg_stroke.color=WHITE;
         s.visuals.widgets.hovered.weak_bg_fill=C::from_rgb(65,99,109);
-        s.visuals.widgets.hovered.bg_stroke=Stroke::new(1.,ACCENT);
-        s.visuals.widgets.active.bg_stroke=Stroke::new(1.,ACCENT);
+        s.visuals.widgets.hovered.bg_stroke=Stroke::new(1_f32,ACCENT);
+        s.visuals.widgets.active.bg_stroke=Stroke::new(1_f32,ACCENT);
         s.visuals.extreme_bg_color=C::from_rgb(15,24,36);
         s.visuals.selection.bg_fill=C::from_rgb(36,101,105);
-        s.visuals.selection.stroke=Stroke::new(1.,ACCENT);
+        s.visuals.selection.stroke=Stroke::new(1_f32,ACCENT);
         s.spacing.item_spacing=vec2(8.,7.);
         s.spacing.button_padding=vec2(11.,6.);
         s.spacing.interact_size.y=26.;
@@ -46,7 +46,7 @@ pub(super) fn theme(ctx:&Context){
 }
 fn card(pad:i8,opacity:u8)->Frame{
     Frame::new().inner_margin(pad).corner_radius(13)
-        .stroke(Stroke::new(1.,C::from_white_alpha(38)))
+        .stroke(Stroke::new(1_f32,C::from_white_alpha(38)))
         .fill(C::from_rgba_unmultiplied(19,30,44,opacity))
 }
 fn area(ctx:&Context,id:&str,anchor:Align2,x:f32,y:f32,show:impl FnOnce(&mut Ui)){
@@ -64,7 +64,9 @@ pub(super) fn pair_controls(ctx:&Context,id:&str,width:f32,show:impl FnOnce(&mut
         });
     });
 }
-pub(super) fn scene_image(ctx:&Context,texture:egui::TextureId){
+pub(super) fn scene_image(ctx:&Context,texture:Option<egui::TextureId>){
+    // Engine hosts draw the 3D scene directly under the UI.
+    let Some(texture)=texture else{return};
     ctx.layer_painter(LayerId::background()).image(texture,ctx.screen_rect(),
         Rect::from_min_max(pos2(0.,0.),pos2(1.,1.)),C::WHITE);
 }
@@ -86,7 +88,7 @@ fn sunny(ui:&mut Ui,hour:f32){
         p.circle_filled(o,7.,PEACH);
         for i in 0..8{
             let axis=Vec2::angled(i as f32*std::f32::consts::FRAC_PI_4);
-            p.line_segment([o+axis*10.,o+axis*14.],Stroke::new(1.6,PEACH));
+            p.line_segment([o+axis*10.,o+axis*14.],Stroke::new(1.6_f32,PEACH));
         }
     }else{
         p.circle_filled(o,11.,ACCENT);
@@ -118,13 +120,15 @@ impl Game{
             Page::Play=>{},
             Page::Studio=>self.editor(ctx),
             page=>{
-                if !matches!(page,Page::Talk|Page::Sleep|Page::Resting){painter.rect_filled(screen,0,C::from_black_alpha(86));}
+                let title_view=!cfg!(feature="native") && page==Page::Start && !self.live && screen.width()>=800.;
+                if !title_view && !matches!(page,Page::Talk|Page::Sleep|Page::Resting){painter.rect_filled(screen,0,C::from_black_alpha(86));}
                 let (title,w)=match page{
-                    Page::Resting=>("休息中",380.),Page::Start=>("初夏  /  生活手记",420.),Page::Import=>("确认导入",570.),Page::Menu=>("暂停",322.),Page::Settings=>("游戏设置",460.),Page::Map=>("区域地图",756.),
+                    Page::Resting=>("休息中",380.),Page::Start=>(if cfg!(feature="native"){"初夏  /  生活手记"}else{"初夏  /  生活手记   ·   Bevy"},420.),Page::Import=>("确认导入",570.),Page::Menu=>("暂停",322.),Page::Settings=>("游戏设置",460.),Page::Map=>("区域地图",756.),
                     Page::People=>("住户管理",696.),Page::Talk=>("互动",266.),
                     Page::Files=>("世界存档",626.),Page::Sleep=>("休息",380.),Page::Help=>("操作指南",504.),_=>unreachable!(),
                 };
                 let (anchor,x,y)=match page{
+                    Page::Start if title_view=>(Align2::LEFT_CENTER,24.,0.),
                     Page::Talk=>(Align2::RIGHT_CENTER,-26.,0.),
                     Page::Sleep if self.world.sleep_partner.is_none()=>(Align2::RIGHT_TOP,-18.,18.),
                     Page::Sleep|Page::Resting=>(Align2::CENTER_TOP,0.,18.),
@@ -181,7 +185,7 @@ impl Game{
         let screen=ctx.screen_rect();
         let painter=ctx.layer_painter(LayerId::background());
         if self.options.cursor{
-            painter.circle_stroke(screen.center(),5.,Stroke::new(1.3,WHITE));
+            painter.circle_stroke(screen.center(),5.,Stroke::new(1.3_f32,WHITE));
             painter.circle_filled(screen.center(),1.5,WHITE);
         }
         if self.options.markers{
@@ -253,7 +257,7 @@ impl Game{
                 card(12,214).show(ui,|ui|{
                     ui.horizontal(|ui|{
                         let (r,_)=ui.allocate_exact_size(vec2(34.,34.),egui::Sense::hover());
-                        ui.painter().circle_stroke(r.center(),16.,Stroke::new(1.5,color));
+                        ui.painter().circle_stroke(r.center(),16.,Stroke::new(1.5_f32,color));
                         ui.painter().text(r.center(),Align2::CENTER_CENTER,format!("{:02}",self.world.selected+1),FontId::proportional(15.),color);
                         ui.vertical(|ui|{
                             ui.spacing_mut().item_spacing.y=1.;
@@ -665,7 +669,15 @@ impl Game{
         ui.add(egui::Slider::new(&mut o.sensitivity,0.2..=3.0).text("鼠标灵敏度"));
         ui.add(egui::Slider::new(&mut o.wheel_notches,8..=120).text("滚轮每圈刻度"));
         hint(ui,format!("互动调速：最低到最高需 5 圈，共 {} 格。按鼠标实际刻度校准。",u32::from(o.wheel_notches)*5));
+        #[cfg(feature="native")]
         ui.add(egui::Slider::new(&mut o.scale,0.5..=1.5).step_by(0.1).text("渲染倍率"));
+        #[cfg(not(feature="native"))]
+        ui.horizontal(|ui|{
+            ui.label("光影质量");
+            for (quality,label) in [(0.5,"流畅"),(1.,"均衡"),(1.5,"精致")]{
+                ui.selectable_value(&mut o.scale,quality,label);
+            }
+        });
         ui.horizontal(|ui|{
             ui.checkbox(&mut o.clip,"镜头避障");
             ui.checkbox(&mut o.particles,"粒子与光晕");
@@ -720,7 +732,7 @@ impl Game{
                     let c=if chosen{C::from_rgb(33,89,89)}else if res.hovered(){C::from_rgb(60,86,100)}else{C::from_rgb(41,55,71)};
                     let p=ui.painter();
                     p.rect_filled(r,8,c);
-                    if chosen || res.hovered(){p.rect_stroke(r,8,Stroke::new(1.,ACCENT),StrokeKind::Inside);}
+                    if chosen || res.hovered(){p.rect_stroke(r,8,Stroke::new(1_f32,ACCENT),StrokeKind::Inside);}
                     if let Some(t)=self.icons.get(&id){
                         p.image(t.id(),Rect::from_min_size(r.min+vec2(4.,4.),vec2(53.,53.)),Rect::from_min_max(pos2(0.,0.),pos2(1.,1.)),C::WHITE);
                     }
@@ -760,6 +772,14 @@ impl Game{
         ui.label(&self.slot_labels[0].0);
         ui.add_space(12.);
         if ui.add_enabled(self.slot_labels[0].1,Button::new("继续游戏").min_size(vec2(416.,40.))).clicked(){self.load_slot(0);return}
+        #[cfg(not(feature="native"))]
+        if !self.slot_labels[0].1 {
+            if let Some(path)=store::desktop_slot(0){
+                if button(ui,"从生活版自动档继续   /   另存副本",416.,true){
+                    self.set_world(store::world_file(&path,&self.lib,&self.atlas));return
+                }
+            }
+        }
         if button(ui,"选择存档  /  恢复备份  /  导入旧世界     F6",416.,false){self.page(Page::Files);return}
         ui.horizontal(|ui|{self.new_button(ui);if ui.button("退出").clicked(){ctx.send_viewport_cmd(egui::ViewportCommand::Close);}});
         ui.separator();
@@ -806,7 +826,27 @@ impl Game{
         });
         if self.page!=Page::Files{return}
         ui.separator();
-        caption(ui,"本地存档   /   userdata");
+        #[cfg(not(feature="native"))]
+        {
+            ui.collapsing("从生活版导入  ·  只读，不覆盖原存档",|ui|{
+                let mut found=false;
+                for slot in 0..=6{
+                    if let Some(path)=store::desktop_slot(slot){
+                        found=true;
+                        let name=if slot==0{"自动档".to_owned()}else{format!("手动档 {slot:02}")};
+                        ui.horizontal(|ui|{
+                            if ui.button(format!("载入副本    {name}")).clicked(){
+                                self.set_world(store::world_file(&path,&self.lib,&self.atlas));
+                            }
+                            hint(ui,path.display().to_string());
+                        });
+                    }
+                }
+                if !found{hint(ui,"未找到生活版存档。可在下方导入原有世界。");}
+            });
+            if self.page!=Page::Files{return}
+        }
+        caption(ui,format!("本地存档   /   {}",store::DIR));
         for slot in 0..=6{
             if self.slot_labels.is_empty() || self.page!=Page::Files{return}
             let path=store::path(slot);
@@ -1005,7 +1045,7 @@ impl Game{
                 if self.page!=Page::Studio{return}
                 if self.tab==4{
                     use rgsn3::profile::Card;
-                    caption(ui,"跨世界角色卡 · userdata/cards");
+                    caption(ui,format!("跨世界角色卡 · {}/cards",store::DIR));
                     hint(ui,"保留外观、个性、语音、八套搭配和时段换装。不会复制关系或世界进度。读取后可取消编辑。");
                     ui.add(egui::Slider::new(&mut self.card_slot,1..=32).text("卡位"));
 
@@ -1018,7 +1058,7 @@ impl Game{
                     let path=Card::path(self.card_slot);
                     let occupied=path.is_file();
                     let confirmed=self.confirm==Some(self.card_slot+200);
-                    if self.smoke.is_none() && ui.button(if !occupied{"写入当前角色"}else if confirmed{"确认覆盖卡片"}else{"覆盖卡片…"}).clicked(){
+                    if !self.testing && ui.button(if !occupied{"写入当前角色"}else if confirmed{"确认覆盖卡片"}else{"覆盖卡片…"}).clicked(){
                         if !occupied || confirmed{
                             if let Some(n)=self.world.npc(){
                                 let result=Card::write(n,self.card_slot);self.cards=Card::list();self.show(result.map(|_|"已保存角色卡".into()));
@@ -1424,7 +1464,7 @@ pub(super) fn garment_palm(ctx:&Context,tip:egui::Pos2){
     p.rect_filled(Rect::from_min_max(at(0.,29.),at(19.,36.)),3.,ink);
     p.rect_filled(Rect::from_min_max(at(1.6,30.6),at(17.4,34.4)),2.,mint);
     p.circle_filled(at(22.,26.),8.5,ink);
-    let line=Stroke::new(2.1,mint);
+    let line=Stroke::new(2.1_f32,mint);
     p.line_segment([at(22.,21.),at(22.,30.)],line);
     p.add(egui::Shape::line(vec![at(18.,26.),at(22.,30.),at(26.,26.)],line));
 }

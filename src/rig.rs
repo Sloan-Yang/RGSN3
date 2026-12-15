@@ -240,6 +240,16 @@ impl Rig {
             self.matrices[i]=self.pose[influence.joint]*influence.inverse;
         }
     }
+    /// Only map frames that cannot be moved by any ancestor may be baked
+    /// into a static mesh. Animated doors and particle emitters stay live.
+    #[cfg(not(feature = "native"))]
+    pub(crate) fn fixed_palette(&self)->Vec<bool>{
+        let mut fixed=Vec::with_capacity(self.joints.len());
+        for j in &self.joints{
+            fixed.push(j.track.is_none() && j.garment_track.is_none() && j.parent.is_none_or(|p|fixed[p]));
+        }
+        self.palette.iter().map(|p|fixed[p.joint]).collect()
+    }
     pub fn animated_joints(&self)->usize{
         self.joints.iter().filter(|joint|joint.track.is_some()).count()
     }

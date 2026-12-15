@@ -1,24 +1,31 @@
 //! Native window, input and persistence. All in-game paths are relative to the
 //! project (or portable build), never to the installation supplying the assets.
 use crate::stage::{ClothingHit,SceneHit,Orbit,Stage,View};
-use eframe::egui::{self,Context,Key};
+use egui::{self,Context,Key};
 use glam::Vec3;
 use rgsn3::{
     Result,error,gpu::{Camera,PlayerView,Renderer}, ground::Garment, library::{Library,has_outerwear},
     nav::{Kind,forward}, world::*, pair::{PairAction,Wardrobe}, store,
 };
 use serde::{Deserialize,Serialize};
-use std::{path::Path,time::SystemTime};
+use std::path::Path;
+#[cfg(feature="native")]
+use std::time::SystemTime;
 #[path="ui.rs"] mod ui;
 #[path="actions.rs"] pub(crate) mod actions;
 #[path="mushroom.rs"] mod mushroom;
+#[cfg(feature="native")]
 #[path="clothing_check.rs"] mod clothing_check;
+#[cfg(feature="native")]
 #[path="link_check.rs"] mod link_check;
+#[cfg(feature="native")]
 #[path="controls_check.rs"] mod controls_check;
 
+#[cfg(feature="native")]
 #[derive(Clone,Copy,PartialEq)]
 pub enum Check{Basic,Postures,Clothing,Links,Controls,Family}
 
+#[cfg(feature="native")]
 pub fn launch(lib:Library,check:Option<Check>)->Result<()>{
     let smoke=check.is_some();
     let mut viewport=egui::ViewportBuilder::default().with_inner_size([1280.,800.])
@@ -34,7 +41,10 @@ pub fn launch(lib:Library,check:Option<Check>)->Result<()>{
         ..Default::default()
     };
     eframe::run_native("初夏  /  RGSN3 · 生活版 19",options,Box::new(move|cc|{
-        let mut game=Game::new(cc,lib,smoke)?;
+        let rs=cc.wgpu_render_state.as_ref().ok_or_else(||error("当前窗口没有启用 wgpu"))?;
+        let gpu=Renderer::new(rs.device.clone(),rs.queue.clone(),[1280,800]);
+        let texture=rs.renderer.write().register_native_texture(&gpu.device,gpu.view(),wgpu::FilterMode::Linear);
+        let mut game=Game::new(&cc.egui_ctx,lib,smoke,gpu,Some(texture))?;
         match check{
             Some(Check::Postures)=>{game.smoke=Some(Smoke{postures:true,..Default::default()});game.rules.social.enabled=false;}
             Some(Check::Clothing)=>game.clothing_smoke=Some(clothing_check::ClothingSmoke::default()),
@@ -49,7 +59,7 @@ pub fn launch(lib:Library,check:Option<Check>)->Result<()>{
 }
 
 #[derive(Copy,Clone,Debug,PartialEq,Eq)]
-enum Page{Start,Import,Resting,Play,Menu,Settings,Map,Studio,People,Talk,Files,Sleep,Help}
+pub enum Page{Start,Import,Resting,Play,Menu,Settings,Map,Studio,People,Talk,Files,Sleep,Help}
 #[derive(Clone,Serialize,Deserialize)]
 #[serde(default)]
 struct Settings{
@@ -66,7 +76,7 @@ impl Default for Settings{
              env_volume:0.28,fx_volume:0.25,voice_volume:0.65,subtitles:true,pause_on_blur:true,auto_save:true,particles:true}
     }
 }
-const SETTINGS:&str="userdata/options.json";
+fn settings_path()->std::path::PathBuf{Path::new(store::DIR).join("options.json")}
 const RULES:&str="rules.json";
 const PANEL:f32=348.;
 
@@ -81,7 +91,12 @@ struct PointerInput{
     rotation:egui::Vec2,
     wheel_notches:u16,
 }
-struct Game{
+#[derive(Clone,Copy)]
+struct Turn{dt:f32,input:Input,blurred:bool,skipping:bool,active:bool}
+
+pub struct Game{
+    turn:Option<Turn>,
+    testing:bool,
     deck:Option<actions::Deck>,
     linked:Option<actions::Linked>,
     // The F7 test stage has a disposable world. This is the suspended original.
@@ -94,7 +109,7 @@ struct Game{
     world:World,
     rules:Rules,
     options:Settings,
-    texture:egui::TextureId,
+    texture:Option<egui::TextureId>,
     icons:std::collections::HashMap<u32,egui::TextureHandle>,
     page:Page,
     live:bool,
@@ -122,9 +137,13 @@ struct Game{
     tab:usize,set:usize,confirm:Option<usize>,
     family_tab:bool,
     family_name:String,
+    #[cfg(feature="native")]
     smoke:Option<Smoke>,
+    #[cfg(feature="native")]
     clothing_smoke:Option<clothing_check::ClothingSmoke>,
+    #[cfg(feature="native")]
     link_smoke:Option<link_check::LinkSmoke>,
+    #[cfg(feature="native")]
     controls_smoke:Option<controls_check::Controls>,
     scene_camera:Option<Camera>,
     wake_focus:Option<Vec3>,
@@ -139,12 +158,11 @@ struct Game{
 }
 
 impl Game{
-    fn new(cc:&eframe::CreationContext<'_>,lib:Library,smoke:bool)->Result<Self>{
-        ui::theme(&cc.egui_ctx);
-        // A second egui sizing pass has no new raw input. Script clocks and
-        // screenshot requests need exactly one update per native frame.
-        if smoke{cc.egui_ctx.options_mut(|o|o.max_passes=std::num::NonZeroUsize::MIN);}
-        let mut options:Settings=if smoke{Settings::default()}else{store::load(Path::new(SETTINGS)).unwrap_or_default()};
+    fn new(ctx:&Context,lib:Library,smoke:bool,gpu:Renderer,texture:Option<egui::TextureId>)->Result<Self>{
+        ui::theme(ctx);
+        // Timers and key presses must be consumed only once per host frame.
+        if smoke || !cfg!(feature="native"){ctx.options_mut(|o|o.max_passes=std::num::NonZeroUsize::MIN);}
+        let mut options:Settings=if smoke{Settings::default()}else{store::load(&settings_path()).unwrap_or_default()};
         options.scale=options.scale.clamp(0.5,1.5);
         options.fov=options.fov.clamp(30.,85.);
         options.wheel_notches=options.wheel_notches.clamp(8,120);
@@ -152,9 +170,6 @@ impl Game{
         let atlas=Atlas::load(&lib)?;
         let world=World::new(&lib,&atlas)?;
         let orbit=Orbit::follow(&world.player);
-        let rs=cc.wgpu_render_state.as_ref().ok_or_else(||error("当前窗口没有启用 wgpu"))?;
-        let gpu=Renderer::new(rs.device.clone(),rs.queue.clone(),[1280,800]);
-        let texture=rs.renderer.write().register_native_texture(&gpu.device,gpu.view(),wgpu::FilterMode::Linear);
         let mut stage=Stage::new(&lib,gpu)?;
         stage.load_area(&lib,world.player.area,false)?;
         let rules=Rules::load(Path::new(RULES))?;
@@ -163,15 +178,19 @@ impl Game{
             let img=lib.icon(id,0).ok()?;
             let size=[img.width() as _,img.height() as _];
             let rgba=egui::ColorImage::from_rgba_unmultiplied(size,&img);
-            Some((id,cc.egui_ctx.load_texture(format!("area-{id}"),rgba,egui::TextureOptions::LINEAR)))
+            Some((id,ctx.load_texture(format!("area-{id}"),rgba,egui::TextureOptions::LINEAR)))
         }).collect::<std::collections::HashMap<_,_>>();
         println!("{} location icons",icons.len());
         let audio=rgsn3::audio::Sounds::load(&lib,!smoke);
-        Ok(Self{deck:None,linked:None,trial:None,action_panel:false,lib,audio,atlas,stage,world,rules,options,texture,icons,orbit,portrait:Orbit::portrait(),page:if smoke{Page::Play}else{Page::Start},
+        Ok(Self{turn:None,testing:smoke,deck:None,linked:None,trial:None,action_panel:false,lib,audio,atlas,stage,world,rules,options,texture,icons,orbit,portrait:Orbit::portrait(),page:if smoke{Page::Play}else{Page::Start},
             live:smoke,rest:None,pending_import:None,import_index:0,migration:Default::default(),card_slot:1,cards:vec![],history:Default::default(),previous_selection:0,slot_labels:vec![],
             hud:true,player_view:PlayerView::Full,environment:true,frozen:false,rate:1.,elapsed:0.,autosave:0.,
             notice:Default::default(),chat_draft:String::new(),chat_reply:String::new(),before_pair:None,before_floor:None,clip:1,search:String::new(),model,preview_backup:None,new_resident:false,
-            tab:0,set:0,confirm:None,family_tab:false,family_name:String::new(),smoke:smoke.then(Smoke::default),clothing_smoke:None,link_smoke:None,controls_smoke:None,
+            tab:0,set:0,confirm:None,family_tab:false,family_name:String::new(),
+            #[cfg(feature="native")] smoke:smoke.then(Smoke::default),
+            #[cfg(feature="native")] clothing_smoke:None,
+            #[cfg(feature="native")] link_smoke:None,
+            #[cfg(feature="native")] controls_smoke:None,
             pair_gesture:Default::default(),
             scene_camera:None,wake_focus:None,clothing_hover:None,clothing_press:None,orbit_drag:false,pending_photo:false,right_gesture:Default::default(),wait_for_kiss:false,approach_held:false})
     }
@@ -229,7 +248,7 @@ impl Game{
         self.page(if self.page==next{Page::Play}else{next});
     }
     fn save_slot(&mut self,slot:usize){
-        if self.smoke.is_some() || !self.live{return}
+        if self.testing || !self.live{return}
         self.slot_labels.clear();
         self.world.sync_dropped_clothes(&self.atlas);
         let answer=store::write_world(slot,&self.world,&self.lib,&self.atlas);
@@ -246,7 +265,10 @@ impl Game{
                 self.stage.prepare_look(&self.lib,i,&n.look)?;
             }
             self.before_pair=None;self.before_floor=None;
-            self.orbit=Orbit::follow(&w.player);
+            #[cfg(feature="native")]
+            {self.orbit=Orbit::follow(&w.player);}
+            #[cfg(not(feature="native"))]
+            {self.orbit=self.stage.arrival(&self.lib,&self.atlas,&w,true);}
             if self.player_view==PlayerView::DetailOnly{self.player_view=PlayerView::Hidden;}
             self.live=true;
             self.world=w;
@@ -317,7 +339,19 @@ impl Game{
         match result{
             Ok(Action::Bed)=>self.page(Page::Sleep),
             Ok(Action::Wardrobe)=>self.page(Page::Studio),
-            Ok(Action::Door)=>self.orbit=Orbit::follow(&self.world.player),
+            Ok(Action::Door)=>{
+                #[cfg(feature="native")]
+                {self.orbit=Orbit::follow(&self.world.player);}
+                #[cfg(not(feature="native"))]
+                {
+                    let w=&self.world;
+                    let night=!(6.0..18.5).contains(&w.hour());
+                    match self.stage.load_area(&self.lib,w.player.area,night){
+                        Ok(())=>self.orbit=self.stage.arrival(&self.lib,&self.atlas,w,true),
+                        Err(e)=>self.toast(e.to_string()),
+                    }
+                }
+            }
             Ok(Action::Pray)=>self.toast("在这里许个愿吧。"),
             Ok(Action::Wash)=>self.toast("洗漱中 · 按 F 洗完起身，直接走开会中断"),
             Ok(Action::Toilet)=>self.toast("休息一下 · 按 F 离开"),
@@ -331,7 +365,13 @@ impl Game{
             .and_then(|_|w.change_map(&self.atlas,area,None,&self.rules));
         if let Err(e)=answer{self.toast(e.to_string());return}
         self.before_pair=None;self.before_floor=None;
-        self.orbit=Orbit::follow(&w.player);
+        #[cfg(feature="native")]
+        {self.orbit=Orbit::follow(&w.player);}
+        #[cfg(not(feature="native"))]
+        {
+            self.orbit=self.stage.arrival(&self.lib,&self.atlas,w,false);
+            w.player.yaw=self.orbit.yaw;
+        }
         self.page(Page::Play);
     }
     fn interact(&mut self,action:Interact){
@@ -481,6 +521,7 @@ impl Game{
         }
         self.page(if self.world.npc().is_some(){Page::Talk}else{Page::People})
     }
+    #[cfg(feature="native")]
     fn capture(&mut self)->Result<String>{
         let t=SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_millis();
         let file=format!("captures/photo-{t}.png");
@@ -536,7 +577,7 @@ impl Game{
             || ctx.is_pointer_over_area() || ctx.is_using_pointer(){return None}
         let position=ctx.input(|i|{
             if (!press && self.orbit_drag && i.pointer.primary_down()) || i.modifiers.ctrl || i.pointer.secondary_down() || i.pointer.middle_down()
-                || (self.smoke.is_none() && !i.focused){None}
+                || (!self.testing && !i.focused){None}
             else if press{i.events.iter().find_map(|e|match e{
                 egui::Event::PointerButton{button:egui::PointerButton::Primary,pressed:true,pos,..}=>Some(*pos),
                 _=>None,
@@ -581,7 +622,7 @@ impl Game{
         let rotation=ctx.input(|i|{
             let ptr=&i.pointer;
             if down{self.orbit_drag=!busy && !hip && !i.modifiers.alt && !i.modifiers.ctrl;}
-            if !ptr.primary_down() || (self.smoke.is_none() && !i.focused){self.orbit_drag=false;}
+            if !ptr.primary_down() || (!self.testing && !i.focused){self.orbit_drag=false;}
             if !busy && self.orbit_drag && ptr.is_decidedly_dragging(){
                 ptr.delta()*(0.005*self.options.sensitivity)
             }else{egui::Vec2::ZERO}
@@ -594,7 +635,7 @@ impl Game{
     fn clothing_input(&mut self,ctx:&Context,target:Option<ClothingHit>)->bool{
         let primary=egui::PointerButton::Primary;
         let (down,up,click,cancel)=ctx.input(|i|(i.pointer.button_pressed(primary),i.pointer.button_released(primary),
-            i.pointer.primary_clicked(),i.modifiers.ctrl || (self.smoke.is_none() && !i.focused)));
+            i.pointer.primary_clicked(),i.modifiers.ctrl || (!self.testing && !i.focused)));
         if cancel || ctx.is_pointer_over_area() || ctx.is_using_pointer(){
             self.clothing_press=None;
             return false
@@ -738,7 +779,7 @@ impl Game{
         let pointer=ctx.input(|i|i.pointer.clone());
         let ctrl=ctx.input(|i|i.modifiers.ctrl);
         let paired=self.page==Page::Play && !self.frozen && (!busy || self.pair_gesture.held()) && self.world.hug.is_some_and(|h|h.steady() && !h.kind.bath());
-        if let Some(action)=ctx.input(|i|self.pair_gesture.input(i,paired && (self.smoke.is_some() || i.focused),mushroom::Zone::Step,hip)){
+        if let Some(action)=ctx.input(|i|self.pair_gesture.input(i,paired && (self.testing || i.focused),mushroom::Zone::Step,hip)){
             let h=self.world.hug.unwrap();
             match action{
                 mushroom::Gesture::Next if rgsn3::links::can_lie_down(h)=>self.start_link(true),
@@ -791,7 +832,7 @@ impl Game{
         if !busy && !ctrl && pointer.button_pressed(secondary){
             if let Some(pos)=pointer.interact_pos(){self.right_gesture.begin([pos.x,pos.y]);}
         }
-        if busy || ctrl || self.frozen || (self.smoke.is_none() && !ctx.input(|i|i.focused)){
+        if busy || ctrl || self.frozen || (!self.testing && !ctx.input(|i|i.focused)){
             self.right_gesture.cancel();self.wait_for_kiss=false;
         }else if let Some(pos)=pointer.interact_pos(){
             if let Some(event)=self.right_gesture.poll([pos.x,pos.y],pointer.button_released(secondary),dt){
@@ -948,10 +989,10 @@ impl Game{
         });
     }
 
-    fn step(&mut self,ctx:&Context,frame:&mut eframe::Frame){
-        let screen=ctx.screen_rect();
-        let dt=if self.link_smoke.is_some() || self.controls_smoke.is_some(){0.1}else if self.smoke.is_some(){1./60.}else{ctx.input(|i|i.stable_dt.clamp(0.001,0.08))};
-        let blurred=self.smoke.is_none() && self.options.pause_on_blur && !ctx.input(|i|i.focused);
+    /// Consume discrete actions once, even if the engine runs zero or many fixed ticks.
+    pub fn begin_frame(&mut self,ctx:&Context,dt:f32){
+        self.turn=None;
+        let blurred=!self.testing && self.options.pause_on_blur && !ctx.input(|i|i.focused);
         let volumes=[self.options.env_volume,self.options.fx_volume,self.options.voice_volume];
         if !blurred{self.panel_keys(ctx);}
         self.notice.1-=dt;
@@ -1010,18 +1051,21 @@ impl Game{
             }
         }
         let active=self.live && self.page==Page::Play && !skipping && !self.frozen && !blurred;
-        if active{
+        self.turn=Some(Turn{dt,input,blurred,skipping,active});
+    }
+    pub fn simulate(&mut self,dt:f32,sweep:impl Fn(&Person,&rgsn3::nav::Nav,Vec3)->Vec3){
+        if let Some(Turn{input,active:true,..})=self.turn{
             let step=dt*self.rate;
             let ticks=(step*60.).ceil().max(1.) as u32;
             let invited=self.world.social.invite.as_ref().map(|x|x.from);
-            for _ in 0..ticks{self.world.tick(&self.atlas,&self.rules,input,step/ticks as f32);}
+            for _ in 0..ticks{self.world.tick_with_motion(&self.atlas,&self.rules,input,step/ticks as f32,&sweep);}
             self.apply_scheduled_looks();
             if let Some(inv)=self.world.social.invite.as_ref().filter(|v|Some(v.from)!=invited){
                 let cue=if inv.action==Interact::Meal{"kaw_016"}else{"kaw_005"};
                 self.audio.say_for(&self.lib,&self.world,inv.from,cue,&inv.line);
             }
             self.world.sync_dropped_clothes(&self.atlas);
-            if self.options.auto_save && self.smoke.is_none(){
+            if self.options.auto_save && !self.testing{
                 self.autosave+=dt;
                 if self.autosave>=180.{
                     self.autosave=0.;
@@ -1029,6 +1073,12 @@ impl Game{
                 }
             }
         }
+    }
+    pub fn present(&mut self,ctx:&Context,#[cfg(feature="native")] frame:&mut eframe::Frame,
+        limit_eye:impl FnOnce(u32,Vec3,Vec3)->Vec3){
+        let Some(Turn{dt,blurred,skipping,active,..})=self.turn.take() else{return};
+        let screen=ctx.screen_rect();
+        let volumes=[self.options.env_volume,self.options.fx_volume,self.options.voice_volume];
         if !active && self.page==Page::Play{self.world.sync_dropped_clothes(&self.atlas);}
         if self.world.hug.is_none(){
             if let Some(previous)=self.before_pair.take(){self.orbit=previous;}
@@ -1043,13 +1093,18 @@ impl Game{
         self.audio.tick(&self.lib,&self.world,audio_dt,volumes,active);
         self.stage.speech=self.audio.speaker();
         self.stage.effects=self.options.particles;
-        let ppp=ctx.pixels_per_point()*self.options.scale;
+        let ppp=ctx.pixels_per_point();
+        #[cfg(feature="native")]
+        let ppp=ppp*self.options.scale;
         let size=[screen.width(),screen.height()].map(|v|((v*ppp).round() as u32).clamp(1,8192));
+        #[cfg(feature="native")]
         if self.stage.gpu.resize(size){
             if let Some(s)=frame.wgpu_render_state(){
-                s.renderer.write().update_egui_texture_from_wgpu_texture(&s.device,self.stage.gpu.view(),wgpu::FilterMode::Linear,self.texture);
+                s.renderer.write().update_egui_texture_from_wgpu_texture(&s.device,self.stage.gpu.view(),wgpu::FilterMode::Linear,self.texture.unwrap());
             }
         }
+        #[cfg(not(feature="native"))]
+        self.stage.gpu.resize(size);
         self.check_player_view();
         let studio=self.page==Page::Studio;
         let orbit=if studio{&self.portrait}
@@ -1059,8 +1114,28 @@ impl Game{
             }else{&self.orbit};
         let camera=orbit.camera(&self.lib,&self.atlas,&self.world,if studio{(PANEL+40.)/screen.height()}else{0.},
                                 self.options.fov,self.options.clip);
+        let check_camera=!studio && !orbit.first_person && self.options.clip;
         let camera=self.wake_view(camera);
-        let camera=self.floor_view(ctx,camera);
+        let mut camera=self.floor_view(ctx,camera);
+        if check_camera{
+            camera.eye=limit_eye(self.world.player.area,camera.focus,camera.eye);
+            #[cfg(not(feature="native"))]
+            if self.environment{
+                camera.eye=self.stage.clear_eye(self.world.player.area,camera.focus,camera.eye);
+            }
+        }
+        #[cfg(not(feature="native"))]
+        if self.page==Page::Start && !self.live && screen.width()>=800. {
+            if let Some(n)=self.world.npc().filter(|n|n.who.area==self.world.player.area){
+                // Leave the left half of the frame for the title card.
+                let aim=n.who.pos+Vec3::Y*12.;
+                let toward=forward(n.who.yaw+0.86);
+                camera.fov=39.;
+                camera.eye=aim+toward*30.+Vec3::Y*2.5;
+                let shift=30.*(camera.fov.to_radians()*0.5).tan()*screen.aspect_ratio()*0.32;
+                camera.focus=aim+Vec3::Y.cross(toward)*shift;
+            }
+        }
         let view=View{world:&self.world,nav:&self.atlas.maps[&self.world.player.area],camera:&camera,preview:studio.then_some(self.clip),
             player:if self.orbit.first_person && self.player_view==PlayerView::Full{PlayerView::Hidden}else{self.player_view},environment:self.environment || studio,
             dt:if studio || !blurred && (skipping || self.page==Page::Sleep){dt}else if active{dt*self.rate}else{0.}};
@@ -1071,6 +1146,7 @@ impl Game{
             if studio{self.revert();}
             else if self.live{self.page=Page::Menu;}
         }else{self.scene_camera=Some(camera);}
+        #[cfg(feature="native")]
         if self.pending_photo{
             self.pending_photo=false;
             let saved=self.capture();self.show(saved);
@@ -1114,9 +1190,13 @@ impl Game{
     }
     fn revert(&mut self){self.page(Page::Play);}
 }
+#[cfg(feature="native")]
 impl eframe::App for Game{
     fn update(&mut self,ctx:&Context,frame:&mut eframe::Frame){
-        self.step(ctx,frame);
+        let dt=if self.link_smoke.is_some() || self.controls_smoke.is_some(){0.1}else if self.smoke.is_some(){1./60.}else{ctx.input(|i|i.stable_dt.clamp(0.001,0.08))};
+        self.begin_frame(ctx,dt);
+        self.simulate(dt,|_,_,delta|delta);
+        self.present(ctx,frame,|_,_,eye|eye);
         if let Some(mut test)=self.clothing_smoke.take(){
             test.update(self,ctx);
             self.clothing_smoke=Some(test);
@@ -1247,10 +1327,14 @@ impl eframe::App for Game{
         else if let Some(test)=&mut self.controls_smoke{test.keys(raw)}
         else if let Some(test)=&self.smoke{test.keys(raw)}
     }
-    fn on_exit(&mut self){
-        if self.smoke.is_some() || !self.live{return}
+    fn on_exit(&mut self){ self.shutdown(); }
+}
+
+impl Game {
+    pub fn shutdown(&mut self){
+        if self.testing || !self.live{return}
         self.leave_link();
-        if let Err(e)=store::save(Path::new(SETTINGS),&self.options){eprintln!("设置未保存，{e}");}
+        if let Err(e)=store::save(&settings_path(),&self.options){eprintln!("设置未保存，{e}");}
         if self.page==Page::Studio{self.revert();}
         if self.rest.is_some() || self.page==Page::Sleep{self.world.wake_or_stand(&self.atlas);}
         if self.options.auto_save{
@@ -1260,8 +1344,29 @@ impl eframe::App for Game{
     }
 }
 
+#[cfg(not(feature="native"))]
+impl Game {
+    pub fn open(ctx:&Context,lib:Library)->Result<Self>{
+        Self::new(ctx,lib,false,Renderer::new([1280,800]),None)
+    }
+    pub fn world(&self)->&World{&self.world}
+    pub fn atlas(&self)->&Atlas{&self.atlas}
+    pub fn current_page(&self)->Page{self.page}
+    pub fn in_theater(&self)->bool{self.linked.is_some() || self.deck.is_some()}
+    pub fn running(&self)->bool{self.turn.is_some_and(|t|t.active)}
+    pub fn take_photo_request(&mut self)->bool{std::mem::take(&mut self.pending_photo)}
+    pub fn frame(&self)->std::cell::RefMut<'_,rgsn3::gpu::SceneFrame>{self.stage.gpu.frame()}
+    pub fn notify(&mut self,message:String){self.toast(message)}
+    pub fn start_world(&mut self){self.set_world(World::new(&self.lib,&self.atlas))}
+    pub fn open_world(&mut self,path:&Path){self.set_world(store::world_file(path,&self.lib,&self.atlas))}
+    pub fn travel(&mut self,area:u32){self.visit(area)}
+    pub fn graphics(&self)->(f32,bool){(self.options.scale,self.options.particles)}
+    pub fn area_title(&self)->&str{&self.lib.maps[&self.world.player.area].title}
+}
+#[cfg(feature="native")]
 #[derive(Default)]
 struct Smoke{frame:u32,received:usize,postures:bool}
+#[cfg(feature="native")]
 impl Smoke{
     const FRAMES:[(u32,&'static str,Page);21]=[
         (6,"play",Page::Play),(21,"chat",Page::Talk),(35,"studio",Page::Studio),

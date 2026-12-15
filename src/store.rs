@@ -31,7 +31,13 @@ fn commit<T:Serialize>(path:&Path,value:&T,rotate:bool)->Result<()>{
     Ok(())
 }
 
-pub fn path(slot:usize)->PathBuf{Path::new("userdata").join(format!("world-{slot}.json"))}
+pub const DIR:&str=if cfg!(feature="native"){"userdata"}else{"userdata-bevy"};
+pub fn path(slot:usize)->PathBuf{Path::new(DIR).join(format!("world-{slot}.json"))}
+#[cfg(not(feature="native"))]
+pub fn desktop_slot(slot:usize)->Option<PathBuf>{
+    ["userdata","target/release/userdata"].map(|base|Path::new(base).join(format!("world-{slot}.json")))
+        .into_iter().filter(|p|p.is_file()).max_by_key(|p|p.metadata().and_then(|m|m.modified()).ok())
+}
 pub fn world(slot:usize,lib:&Library,atlas:&Atlas)->Result<World>{
     world_file(&path(slot),lib,atlas)
 }

@@ -54,6 +54,15 @@ fn root_offset(nav:&Nav,p:&Person,width:f32,height:f32)->Vec3{
     if nav.floor(p.pos+shift).is_some_and(|y|(y-p.pos.y).abs()<0.4){lift+shift}else{lift}
 }
 
+// XX room partitions are often single-sided. Check both directions, using
+// the nearest front-facing hit as the limit for the reverse segment.
+#[cfg(not(feature="native"))]
+fn unobstructed(scene:&Object,origin:Vec3,dir:Vec3,limit:f32)->f32{
+    let reach=scene.scenery_depth(origin,dir,limit);
+    let reverse=scene.scenery_depth(origin+dir*reach,-dir,reach);
+    if reverse<reach{reach-reverse}else{reach}
+}
+
 pub struct Orbit {
     pub yaw:f32,
     pub pitch:f32,
@@ -65,6 +74,56 @@ pub struct Orbit {
 impl Orbit {
     pub fn follow(p:&Person)->Self{
         Self{yaw:p.yaw,pitch:0.19,distance:28.,height:11.,first_person:false,watch:false}
+    }
+    #[cfg(not(feature="native"))]
+    fn enter(w:&World,nav:&Nav,inside:bool,scene:&Object,restore:bool)->Self{
+        let p=&w.player;
+        let focus=p.pos+Vec3::Y*11.;
+        let mut view=Self{distance:if inside{29.}else{36.},pitch:if inside{0.19}else{0.135},..Self::follow(p)};
+        // Do not turn a loaded character or change an authored door heading.
+        // Frame the conversation from the side if the two actors overlap.
+        if restore {
+            if p.activity!=Activity::Idle || w.hug.is_some(){return Self::follow(p)}
+            if let Some(n)=w.npc().filter(|n|n.who.area==p.area){
+                let d=n.who.pos-p.pos;
+                if d.length_squared()<14.*14. && d.dot(forward(p.yaw))>d.length()*0.84{
+                    let side=Vec3::Y.cross(forward(p.yaw)).dot(d);
+                    view.yaw-=0.63_f32.copysign(side);
+                    view.distance=32.;
+                }
+            }
+            let behind=-forward(view.yaw)*view.pitch.cos()+Vec3::Y*view.pitch.sin();
+            let eye=nav.camera(focus,focus+behind*view.distance);
+            if eye.distance(focus)>21. && unobstructed(scene,focus,behind,view.distance)>21.{
+                return view
+            }
+        }
+        // Score a fan, not one long ray through a gap. A useful entry view
+        // needs both a clear path ahead and space for the camera lens behind.
+        const N:usize=32;
+        let range=if inside{78.}else{205.};
+        let angle=|i:usize|i as f32*std::f32::consts::TAU/N as f32;
+        let lanes:[f32;N]=std::array::from_fn(|i|{
+            let dir=forward(angle(i));
+            let walk=nav.ray(p.pos+Vec3::Y*5.,dir*range)*range;
+            let depth=scene.scenery_depth(focus,dir,range);
+            (walk.min(depth)/range).sqrt()
+        });
+        let mut best=f32::NEG_INFINITY;
+        for i in 0..N{
+            let dir=forward(angle(i));
+            let boom=-dir*view.pitch.cos()+Vec3::Y*view.pitch.sin();
+            let length=view.distance+0.7;
+            let offset=Vec3::Y.cross(dir)*0.7;
+            let back=[-offset,Vec3::ZERO,offset].into_iter()
+                .map(|d|nav.ray(focus+d,boom*length)*length).fold(length,f32::min);
+            let reach=unobstructed(scene,focus,boom,back);
+            let room=(reach/26.).min(1.);
+            let width=lanes[(i+N-1)%N].min(lanes[(i+1)%N]);
+            let score=room*2.1+lanes[i]+width*0.74+0.22*(reach/length)+0.12*(angle(i)-p.yaw).cos();
+            if score>best{best=score;view.yaw=angle(i);}
+        }
+        view
     }
     fn pair_focus(p:&Person,kind:Embrace)->Vec3{
         let dir=forward(p.yaw);
@@ -477,6 +536,24 @@ impl Stage{
         self.seat_probe=None;
         Ok(())
     }
+    #[cfg(not(feature="native"))]
+    pub fn arrival(&mut self,lib:&Library,atlas:&Atlas,w:&World,restore:bool)->Orbit{
+        let id=w.player.area;
+        let (_,_,scene)=self.area.as_mut().filter(|(area,_,_)|*area==id).expect("arrival area loaded");
+        scene.daylight(&self.gpu.queue,w.hour());
+        scene.sample();
+        Orbit::enter(w,&atlas.maps[&id],lib.maps[&id].indoors,scene,restore)
+    }
+    #[cfg(not(feature="native"))]
+    pub fn clear_eye(&self,id:u32,focus:Vec3,eye:Vec3)->Vec3{
+        let Some((_,_,scene))=self.area.as_ref().filter(|(a,_,_)|*a==id)else{return eye};
+        let delta=eye-focus;
+        let length=delta.length();
+        if length<0.01{return eye}
+        let dir=delta/length;
+        let reach=unobstructed(scene,focus,dir,length+0.5);
+        focus+dir*((reach-0.5).max(reach*0.05).min(length))
+    }
     fn actor(&mut self,lib:&Library,i:usize,b:&Appearance)->Result<&mut Object>{
         if self.residents[i].as_ref().is_none_or(|a|!a.compatible(b)){
             let mut object=self.gpu.upload(Scene::with_shapes(lib,&self.ax,b,self.shapes.clone())?,Some(self.ax.clone()))?;
@@ -739,16 +816,27 @@ impl Stage{
             let obj=&mut self.residents[i].as_mut().unwrap().object;
             family_pose::pose_child(obj,age,world,q.activity,clock,mother.is_some(),feeding);
         }
+        #[cfg(not(feature="native"))]
+        let contact=|p:&Person|{
+            (environment && !studio && matches!(p.activity,Activity::Idle|Activity::Walk|Activity::Run|Activity::Talk|Activity::Hand))
+                .then_some(p.pos.y)
+        };
         for (i,a) in self.residents.iter_mut().enumerate(){
             if let Some(a)=a.as_mut().filter(|_|active(i)){
                 self.visible_residents.push(i);
+                #[cfg(not(feature="native"))]
+                {a.object.footprint_y=contact(&w.residents[i].who);}
                 objects.push(&mut a.object);
             }
         }
         if self.show_ground{objects.extend(self.ground.values_mut().map(|p|&mut p.object));}
         if !studio && environment{objects.extend(self.meals.visible());}
         self.visible_player=show_player;
-        if show_player { objects.push(&mut self.player); }
+        if show_player {
+            #[cfg(not(feature="native"))]
+            {self.player.footprint_y=contact(p);}
+            objects.push(&mut self.player);
+        }
         self.gpu.draw_posed(camera,&mut objects);
         Ok(())
     }

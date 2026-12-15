@@ -71,7 +71,7 @@ impl FaceStream{
         if self.output.is_empty(){&self.original}else{&self.output}
     }
     pub fn invalidate(&mut self){self.last=None;}
-    pub fn write(&mut self,queue:&wgpu::Queue,vertices:&wgpu::Buffer,pose:Pose,style:&Appearance){
+    pub fn write(&mut self,queue:&crate::gpu::Queue,vertices:&crate::gpu::VertexBuffer,pose:Pose,style:&Appearance){
         if self.original.is_empty() || self.last==Some(pose){return}
         self.last=Some(pose);
         self.output.clone_from(&self.original);
@@ -101,6 +101,6 @@ impl FaceStream{
             p.x*=style.face_width;
             v.position=p.to_array();
         }
-        queue.write_buffer(vertices,(self.offset*std::mem::size_of::<Point>()) as u64,bytemuck::cast_slice(&self.output));
+        crate::gpu::write_points(queue,vertices,self.offset,&self.output);
     }
 }

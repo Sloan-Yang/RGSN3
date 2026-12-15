@@ -795,6 +795,7 @@ mod tests {
 
     // Compare each frame against the exact same actors, pose, wardrobe and
     // camera without FX. Keep only a numeric coverage mask; no files or UI.
+    #[cfg(feature = "native")]
     fn coverage(gpu:&Renderer,ax:&mut Object,sx:&mut Object,fx:&mut LinkEffects,
         external:bool,hide_player:bool)->Result<Vec<bool>>{
         let (focus,offset)=if external{
@@ -815,6 +816,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "native")]
     #[ignore="requires installed actors, clothing, paired XA and a WGPU adapter"]
     fn installed_manual_releases_move_on_screen_after_separation()->Result<()>{
         use crate::{link_graph,links,profile::Habits,rhythm::{Control,Session},world::Appearance};

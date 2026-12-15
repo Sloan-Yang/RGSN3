@@ -89,12 +89,12 @@ impl Cloth {
             }
         }
     }
-    pub fn write(&mut self,q:&wgpu::Queue,gpu:&wgpu::Buffer){
+    pub fn write(&mut self,q:&crate::gpu::Queue,gpu:&crate::gpu::VertexBuffer){
         if !self.dirty{return}
         self.dirty=false;
         self.update_buffers();
         for panel in &self.panels{
-            q.write_buffer(gpu,(panel.offset*std::mem::size_of::<Point>()) as u64,bytemuck::cast_slice(&panel.buffer));
+            crate::gpu::write_points(q,gpu,panel.offset,&panel.buffer);
         }
     }
 }

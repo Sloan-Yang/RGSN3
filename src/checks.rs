@@ -464,9 +464,9 @@ fn world_actions_and_day()->Result<()>{
 #[ignore="requires the local JS3 installation"]
 fn room_spawns_stay_on_rendered_floors() {
     let (_, atlas) = game();
-    for id in [2, 22, 26, 32, 40] {
+    for id in [0, 2, 12, 22, 26, 32, 39, 40, 48, 58, 72, 102] {
         let nav = &atlas.maps[&id];
-        assert_eq!(nav.reconstructed, matches!(id, 26 | 32 | 40), "{id}: unexpected floor source");
+        assert_eq!(nav.reconstructed, matches!(id, 26 | 32 | 40 | 72), "{id}: unexpected floor source");
         let p = nav.spawn(0);
         assert_eq!(nav.floor(p), Some(p.y), "{id}: floating spawn");
         if id == 2 { assert!(p.x.abs() < 1. && p.z.abs() < 1.); }

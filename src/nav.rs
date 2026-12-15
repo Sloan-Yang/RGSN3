@@ -235,7 +235,11 @@ impl Nav{
     fn find_spawns(&mut self,id:u32){
         let mut candidates=Vec::new();
         let base=match id{
+            // The first street anchor is a dead end facing a hedge. Stand on
+            // the section of the cherry walk with space for the camera behind.
+            0=>Vec3::new(-130.,0.,-55.),
             4=>Vec3::new(2.,0.,23.),
+            12=>Vec3::new(-14.6,0.,-32.3),
             // Start on the west platform, not in the gap between platforms.
             22=>Vec3::new(-86.,0.,17.),
             // These rooms share oversized collision bounds. Keep the first
@@ -247,13 +251,22 @@ impl Nav{
             36=>Vec3::new(0.,0.,160.),
             // The school pool is fenced off from the unrelated default floor.
             37=>Vec3::new(-390.,5.2,-245.),
+            // Use the courtyard and platform anchors, not the origin inside
+            // the school or behind the wall of the carriage.
+            39=>Vec3::new(300.,0.,-200.),
             40 if self.reconstructed=>Vec3::new(57.,0.07,-41.),
+            48=>Vec3::new(10.9,0.35,30.8),
+            // The floor at (0,0) extends underneath a low table, a raised
+            // bed and a school desk. Start in the adjacent aisle instead.
+            58=>Vec3::new(-13.,0.,13.),
+            72 if self.reconstructed=>Vec3::new(-26.,0.,39.),
             77=>Vec3::new(0.,0.,-840.),
+            102=>Vec3::new(-65.,0.,0.),
             _=>Vec3::ZERO,
         };
         // In the small changing room the first free anchor puts the camera
         // outside the walls. Try the center first but keep the original routes.
-        if id>=17 || matches!(id,2|4){candidates.push(base);}
+        if id>=17 || matches!(id,0|2|4|12){candidates.push(base);}
         // The second candidate also sets the preferred initial view. Look
         // down the central aisle rather than at an unlit side wall.
         if id==40 && self.reconstructed{candidates.push(base+Vec3::X*8.);}

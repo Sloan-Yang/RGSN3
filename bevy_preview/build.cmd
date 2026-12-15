@@ -4,6 +4,7 @@ cd /d "%~dp0"
 if not defined BLENDER set "BLENDER=D:\Software\blender-5.2.5-windows-x64\blender-5.2.5-windows-x64\blender.exe"
 set "CARGO_TARGET_DIR=%CD%\target"
 set "OUT=%CD%\..\target\release"
+if /i "%~1"=="--game" goto build
 set "REBUILD=0"
 if /i "%~1"=="--rebuild-art" set "REBUILD=1"
 if not exist assets\room.glb set "REBUILD=1"
@@ -25,8 +26,11 @@ if exist assets\sample_004.glb goto build
 call :blender resident || exit /b 1
 :build
 cargo build --locked --release -j 10 || exit /b 1
+if not exist "%OUT%" mkdir "%OUT%" || exit /b 1
+if /i "%~1"=="--game" goto install
 if not exist "%OUT%\rgsn3_bevy_assets" mkdir "%OUT%\rgsn3_bevy_assets" || exit /b 1
-for %%F in (room avenue sample_004) do copy /Y "assets\%%F.glb" "%OUT%\rgsn3_bevy_assets\%%F.glb" >nul || exit /b 1
+for %%F in (room.glb avenue.glb sample_004.glb room-specular.rgba16f room-diffuse.rgba16f) do copy /Y "assets\%%F" "%OUT%\rgsn3_bevy_assets\%%F" >nul || exit /b 1
+:install
 copy /Y "%CARGO_TARGET_DIR%\release\rgsn3_bevy.exe" "%OUT%\rgsn3_bevy.exe" || exit /b 1
 exit /b 0
 :blender

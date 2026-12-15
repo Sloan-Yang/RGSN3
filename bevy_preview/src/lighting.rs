@@ -23,6 +23,10 @@ pub(super) struct Wind;
 pub(super) struct Petal(f32);
 
 fn room_light(images: &mut Assets<Image>, root: &mut ChildSpawnerCommands) {
+    let cache = |name: &str| {
+        let path = std::env::current_exe().unwrap().with_file_name("rgsn3_bevy_assets").join(name);
+        std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
     // Same layout as art/bounce.py: (+X,-X), (+Y,-Y), (+Z,-Z) in the six
     // subvolumes of one half-float 3D texture, plus a cubemap for glossy surfaces.
     let mut diffuse = Image::new(
@@ -32,7 +36,7 @@ fn room_light(images: &mut Assets<Image>, root: &mut ChildSpawnerCommands) {
             depth_or_array_layers: 63,
         },
         TextureDimension::D3,
-        include_bytes!("../assets/room-diffuse.rgba16f").to_vec(),
+        cache("room-diffuse.rgba16f"),
         TextureFormat::Rgba16Float,
         RenderAssetUsages::RENDER_WORLD,
     );
@@ -44,7 +48,7 @@ fn room_light(images: &mut Assets<Image>, root: &mut ChildSpawnerCommands) {
             depth_or_array_layers: 6,
         },
         TextureDimension::D2,
-        include_bytes!("../assets/room-specular.rgba16f").to_vec(),
+        cache("room-specular.rgba16f"),
         TextureFormat::Rgba16Float,
         RenderAssetUsages::all(),
     );

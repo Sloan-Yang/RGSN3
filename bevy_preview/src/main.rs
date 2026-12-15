@@ -1,9 +1,16 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod acceptance;
 mod camera;
 mod capture;
+mod environment;
 mod lighting;
+mod models;
+mod overlay;
+mod physics;
 mod resident;
+mod runtime;
+mod surfaces;
 
 use bevy::{
     asset::{LoadState, RecursiveDependencyLoadState},
@@ -31,8 +38,36 @@ struct Ready;
 struct Loading([(Set, Handle<Gltf>); 3]);
 
 fn main() -> AppExit {
+    let args: Vec<_> = env::args().collect();
+    if !args.iter().any(|a| a == "--gallery" || a == "--capture") {
+        return runtime::run(&args).unwrap_or_else(|err| {
+            runtime::report(
+                &err.to_string(),
+                args.iter().any(|s| s == "--smoke" || s == "--tour"),
+            );
+            AppExit::error()
+        });
+    }
     let exe = env::current_exe().expect("Failed to resolve the program directory");
     let path = exe.with_file_name("rgsn3_bevy_assets");
+    if let Some(missing) = [
+        "room.glb",
+        "avenue.glb",
+        "sample_004.glb",
+        "room-specular.rgba16f",
+        "room-diffuse.rgba16f",
+    ]
+    .into_iter()
+    .find(|file| !path.join(file).is_file())
+    {
+        runtime::report(
+            &format!(
+                "展示厅缺少 {missing}，请先运行 bevy_preview\\build.cmd。正常游戏不需要这些文件。"
+            ),
+            args.iter().any(|a| a == "--capture"),
+        );
+        return AppExit::error();
+    }
     let session = capture::Session::from_args();
     let resolution = if session.is_some() {
         (1920, 1080)

@@ -1,5 +1,17 @@
 # 初夏 · 生活版 19
 
+## Bevy 游戏
+
+双击 `target\release\rgsn3_bevy.exe` 或运行 `play-bevy.cmd`。标题页可新建世界，或选择旧生活版存档的副本。Bevy 只在项目的 `userdata-bevy/` 写进度和设置，`F6` 可从生活版手动槽导入。两个版本不互相覆盖。资源沿用 `refined/` 和原版目录，`--root "游戏目录"` 可指定位置。
+
+- `WASD` 移动，`C` 跳跃，`F` 使用身旁的门或家具，`G` 互动，`Tab` 地图，`F2` 造型，`F7` 动作，`P` 暂停，`F5` 保存，`F9` 读取，`F12` 无界面拍照到 `captures/`。
+- `Shift+F1` 调整光影质量。流畅档降低阴影分辨率、关闭屏幕空间遮蔽和接触阴影。实际地图使用原碰撞、路线与精修模型，不是展示厅的独立布景。
+- `play-bevy.cmd --world "存档路径"` 从指定世界进入，`--new-world` 直接开始新世界。两者退出时都会更新 **Bevy 自动档**。保留当前进度请先用手动存档。
+- `bevy_preview\build.cmd --game` 只构建游戏，不需 Blender。完整 `bevy_preview\build.cmd` 也准备独立的 `--gallery` 展示厅。
+- `play-bevy.cmd --smoke` 验证窗口、玩法和存读，截图写入 `captures/bevy-game/`。`play-bevy.cmd --tour` 逐个进入本机可用的地图，缩略图写入 `captures/bevy-tour/`。两项检查均使用临时存档。
+
+## 生活版
+
 直接双击 `target\release\rgsn3.exe` 或运行 `play.cmd`，都会默认加载 `refined/` 下的男主、住户、地图和场景道具。启动窗口会列出“精修住户 · 已加载数 / 总数”。`refined/characters/` 里的每个包与原角色同名，缺少某个精修包时仍能用该角色的原版。无需把素材复制到 `release`。
 
 存档和设置仍按启动工作目录读取：在 `release` 文件夹双击通常使用 `target\release\userdata`；`play.cmd` 和 `play-original.cmd` 共用项目目录的 `userdata`，后者临时使用原版模型。切换前先关闭游戏。原游戏目录和碰撞、路线数据不变。便携版不打包游戏素材；在自己的设备上使用精修版时，另将 `refined/` 放到 `start-portable.cmd` 同级。

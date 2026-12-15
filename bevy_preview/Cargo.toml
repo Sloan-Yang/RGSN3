@@ -12,9 +12,18 @@ path = "src/main.rs"
 [dependencies]
 bevy = { version = "=0.20.1", default-features = false, features = [
     "default_app", "std", "multi_threaded", "bevy_winit", "keyboard", "mouse",
-    "3d_bevy_render", "scene", "jpeg", "pbr_multi_layer_material_textures",
+    "3d_bevy_render", "scene", "jpeg", "png", "bevy_state", "pbr_multi_layer_material_textures",
     "pbr_anisotropy_texture", "pbr_specular_textures", "experimental_pbr_pcss",
 ] }
+
+rgsn3 = { path = "..", default-features = false }
+avian3d = { version = "=0.8.0", default-features = false, features = ["3d", "parry-f32"] }
+egui = { version = "=0.31.1", features = ["bytemuck"] }
+egui-winit = { version = "=0.31.1", default-features = false, features = ["clipboard"] }
+winit = { version = "0.30", default-features = false }
+image = { version = "0.25", default-features = false }
+glam = "0.30"
+bytemuck = { version = "1", features = ["derive"] }
 
 [profile.release]
 opt-level = 2

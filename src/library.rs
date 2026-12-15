@@ -7,6 +7,14 @@ pub const BASE:&str="js3_00_02_00.pp";
 pub const MAPS:&str="js3_00_01_00.pp";
 pub const SOUND:&str="js3_00_06_00.pp";
 
+pub fn data_root(args:&[String])->PathBuf{
+    args.windows(2).find(|p|p[0]=="--root").map(|p|PathBuf::from(&p[1]))
+        .or_else(||std::env::var("RGSN3_ROOT").ok().filter(|s|!s.trim().is_empty()).map(PathBuf::from))
+        .or_else(||fs::read_to_string("resources.txt").ok().map(|x|PathBuf::from(x.trim().trim_matches('"'))).filter(|p|!p.as_os_str().is_empty()))
+        .or_else(||Path::new("data").join(LST).is_file().then(||"data".into()))
+        .unwrap_or_else(||crate::DEFAULT_ROOT.into())
+}
+
 #[derive(Clone,Debug,Default)]
 pub struct Location{
     pub id:u32,

@@ -1,7 +1,7 @@
 //! Screen-space gesture. The live session, never the cursor, owns route state.
 use rgsn3::{gpu::Object,rhythm::{Pulse,Route}};
 use glam::Vec3;
-use eframe::egui::{self,Align2,Color32 as C,Context,Event,FontId,InputState,LayerId,Order,PointerButton,Pos2,Rect,Stroke,vec2};
+use egui::{self,Align2,Color32 as C,Context,Event,FontId,InputState,LayerId,Order,PointerButton,Pos2,Rect,Stroke,vec2};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(super) enum Zone{Step,Choose,Hip,Release(u8)}
@@ -146,8 +146,8 @@ impl Mushroom{
         if let Some((o,_))=self.origin{
             let x=if o.x+104.>screen.right(){o.x-66.}else{o.x+66.};
             let axis_top=(o.y-96.).max(screen.top()+18.);
-            painter.line_segment([o,pos],Stroke::new(1.7,C::from_white_alpha(180)));
-            painter.circle_stroke(o,5.,Stroke::new(1.7,C::WHITE));
+            painter.line_segment([o,pos],Stroke::new(1.7_f32,C::from_white_alpha(180)));
+            painter.circle_stroke(o,5.,Stroke::new(1.7_f32,C::WHITE));
             for (route,dy) in [(Route::Anal,0.),(Route::Vaginal,48.)]{
                 if zone!=Zone::Choose{break}
                 let here=egui::pos2(x,axis_top+dy);
@@ -182,14 +182,14 @@ impl Mushroom{
         painter.rect_filled(stem.expand(1.6),6.,outline);
         painter.rect_filled(stem,5.,C::from_rgb(255,233,195));
         let rim=[(-13.,1.),(-13.,-2.),(-10.,-8.),(-6.,-12.),(-2.,-14.),(2.,-14.),(6.,-12.),(10.,-8.),(13.,-2.),(13.,1.),(9.,3.),(-9.,3.)];
-        painter.add(egui::Shape::convex_polygon(rim.into_iter().map(|(x,y)|at(x,y)).collect(),cap,Stroke::new(1.7,outline)));
+        painter.add(egui::Shape::convex_polygon(rim.into_iter().map(|(x,y)|at(x,y)).collect(),cap,Stroke::new(1.7_f32,outline)));
         for (x,y,r) in [(-7.,-2.,2.1),(-1.,-8.,3.2),(6.5,-3.,2.4)]{painter.circle_filled(at(x,y),r*scale,C::from_rgb(255,247,225));}
-        for x in [-2.3,2.3]{painter.line_segment([at(x,6.),at(x,8.)],Stroke::new(1.5,outline));}
+        for x in [-2.3,2.3]{painter.line_segment([at(x,6.),at(x,8.)],Stroke::new(1.5_f32,outline));}
         if value>=0.83{
             let sparks=C::from_rgb(255,141,94);
             for (x,y) in [(-0.85,-0.62),(-0.47,-0.88),(0.,-1.),(0.47,-0.88),(0.85,-0.62)]{
                 let end=21.+flash*5.;
-                painter.line_segment([at(17.*x,17.*y),at(end*x,end*y)],Stroke::new(2.2,sparks));
+                painter.line_segment([at(17.*x,17.*y),at(end*x,end*y)],Stroke::new(2.2_f32,sparks));
                 if value>=0.96{painter.circle_filled(at((end+4.)*x,(end+4.)*y),1.8,C::LIGHT_YELLOW);}
             }
         }

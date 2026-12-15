@@ -1,5 +1,4 @@
 use rgsn3::{library::*,xx::Model,Result};
-use std::path::Path;
 mod app;
 mod stage;
 mod tour;
@@ -15,12 +14,7 @@ fn main() {
 
 fn run()->Result<()>{
     let args=std::env::args().collect::<Vec<_>>();
-    let root=args.windows(2).find(|p|p[0]=="--root").map(|p|p[1].clone())
-        .or_else(||std::env::var("RGSN3_ROOT").ok().filter(|s|!s.trim().is_empty()))
-        .or_else(||std::fs::read_to_string("resources.txt").ok().map(|x|x.trim().trim_matches('"').to_owned()).filter(|s|!s.is_empty()))
-        .or_else(||Path::new("data").join(LST).is_file().then(||"data".into()))
-        .unwrap_or_else(||rgsn3::DEFAULT_ROOT.into());
-    let lib=Library::open(Path::new(&root))?;
+    let lib=Library::open(&data_root(&args))?;
     println!("{} archives · {} locations · {} characters · {} outfits ({} complete) · {} worlds",
       lib.packs.len(),lib.maps.len(),lib.characters.len(),lib.outfits.len(),lib.outfits.values().filter(|a|has_outerwear(a)).count(),lib.worlds.len());
     if let Some(dir)=lib.refined.values().next().and_then(|a|a.path.parent()){

@@ -3,7 +3,7 @@
 use super::{skin_position, Mat4, Object, Part, Pass, Point, Renderer, Scene, Surface, Vec3};
 use crate::{error, intimacy::Marks, scene::Batch, Result};
 use bytemuck::Zeroable;
-use std::{mem::size_of, sync::Arc};
+use std::sync::Arc;
 
 const GRAVITY: Vec3 = Vec3::new(0., -44., 0.);
 const FLIGHT: f32 = 0.64;
@@ -235,7 +235,7 @@ impl Jets {
         });
         let count = self.points.len() / POINTS;
         if count == 0 { return Ok(()); }
-        if self.object.as_ref().is_none_or(|o| o.indices.size() < (count * INDICES * size_of::<u32>()) as u64) {
+        if self.object.as_ref().is_none_or(|o| o.index_capacity() < count * INDICES) {
             self.object = Some(Box::new(mesh(gpu, count.max(8).next_power_of_two())?));
         }
         let object = self.object.as_mut().unwrap();
@@ -310,6 +310,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "native")]
     #[ignore = "requires installed paired surfaces, paired banks and WGPU"]
     fn installed_paired_click_jets_hit_diverse_skin_and_pause() -> Result<()> {
         let root = std::env::var("RGSN3_ROOT").unwrap_or_else(|_| crate::DEFAULT_ROOT.into());

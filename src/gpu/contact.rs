@@ -14,7 +14,8 @@ use crate::{
     Result,
 };
 use glam::{Mat4, Vec2, Vec3};
-use std::mem::size_of;
+use super::{Queue,VertexBuffer,write_points};
+use std::sync::Arc;
 
 pub struct Contact {
     shapes: [Shape; 2],
@@ -74,15 +75,11 @@ fn engagement(p: Pulse) -> f32 {
     }
 }
 
-fn write(queue: &wgpu::Queue, buffer: &wgpu::Buffer, mesh: &mut PickMesh, start: usize, len: usize) {
+fn write(queue: &Queue, buffer: &VertexBuffer, mesh: &mut PickMesh, start: usize, len: usize) {
     // CPU picking uses the very same points. Invalidate even if only the
     // morph changed and the bone palette did not (e.g. a paused seek).
     mesh.cache.get_mut().bounds = Bounds::empty();
-    queue.write_buffer(
-        buffer,
-        ((mesh.offset + start) * size_of::<Point>()) as u64,
-        bytemuck::cast_slice(&mesh.vertices[start..start + len]),
-    );
+    write_points(queue,buffer,mesh.offset + start,&mesh.vertices[start..start + len]);
 }
 
 // AXM2 has two polar islands. Work in their intrinsic coordinates: distance
@@ -193,12 +190,13 @@ impl Shape {
         Ok(Self { anchor, runs })
     }
 
-    fn apply(&self, queue: &wgpu::Queue, ax: &mut Object, weight: f32, tilt: f32, roll: f32) {
+    fn apply(&self, queue: &Queue, ax: &mut Object, weight: f32, tilt: f32, roll: f32) {
         let pivot = Vec3::from(self.anchor.position);
         let lift = Vec3::from(self.anchor.normal) * roll;
         for run in &self.runs {
             let mesh = &mut ax.pick_meshes[run.mesh];
-            for (v, key) in mesh.vertices[run.start..].iter_mut().zip(&run.keys) {
+            let vertices = Arc::make_mut(&mut mesh.vertices);
+            for (v, key) in vertices[run.start..].iter_mut().zip(&run.keys) {
                 let (a, b) = (key.rest, key.goal);
                 if weight == 0. {
                     v.position = a.p.to_array();
@@ -222,7 +220,7 @@ impl Shape {
                 v.position = p.to_array();
                 v.normal = if key.lift != 0. { [0.; 3] } else { n.normalize_or_zero().to_array() };
             }
-            if weight > 0. && !run.faces.is_empty() { run.shade(&mut mesh.vertices[run.start..]); }
+            if weight > 0. && !run.faces.is_empty() { run.shade(&mut vertices[run.start..]); }
             write(queue, &ax.vertices, mesh, run.start, run.keys.len());
         }
     }
@@ -317,7 +315,7 @@ impl Sweep {
         Ok(Self { root: root as usize, tip: tip as usize, start, stride, profile, last: None })
     }
 
-    fn update(&mut self, queue: &wgpu::Queue, sx: &mut Object, path: Path) {
+    fn update(&mut self, queue: &Queue, sx: &mut Object, path: Path) {
         if self.last.as_ref() == Some(&path) {
             return;
         }
@@ -328,7 +326,7 @@ impl Sweep {
         let mut x = Vec3::X;
         let mut pole = Vec3::ZERO;
         let mut tangent = Vec3::Z;
-        let points = &mut mesh.vertices[self.start..];
+        let points = &mut Arc::make_mut(&mut mesh.vertices)[self.start..];
         for (dst, ring) in points.chunks_exact_mut(self.stride).zip(self.profile.chunks_exact(self.stride)) {
             let z = ring[0].p.z;
             let quarter = (self.stride - 1) / 4;
@@ -475,7 +473,7 @@ impl Contact {
         Ok(Some(Self { shapes, sweep, applied: None }))
     }
 
-    pub fn update(&mut self, queue: &wgpu::Queue, ax: &mut Object, sx: &mut Object, pulse: Pulse, blend: f32) {
+    pub fn update(&mut self, queue: &Queue, ax: &mut Object, sx: &mut Object, pulse: Pulse, blend: f32) {
         let amount = engagement(pulse) * blend;
         let route = pulse.route.unwrap_or(Route::Vaginal);
         let index = |r| usize::from(r == Route::Anal);
@@ -518,5 +516,5 @@ impl Contact {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test,feature = "native"))]
 mod tests;

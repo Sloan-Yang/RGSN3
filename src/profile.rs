@@ -227,7 +227,7 @@ pub struct Card{
     active_outfit:Option<usize>,
 }
 impl Card {
-    pub fn path(slot:usize)->PathBuf{PathBuf::from("userdata/cards").join(format!("card-{slot:02}.json"))}
+    pub fn path(slot:usize)->PathBuf{PathBuf::from(crate::store::DIR).join("cards").join(format!("card-{slot:02}.json"))}
     pub fn from_npc(n:&Npc)->Self{
         Self{version:1,name:n.who.name.clone(),look:n.look.clone(),
             voice:n.voice,temper:n.temper,habits:n.habits.clone(),outfits:n.outfits.clone(),styles:n.styles.clone(),active_outfit:n.active_outfit}

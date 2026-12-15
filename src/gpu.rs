@@ -1,16 +1,36 @@
-//! Same offscreen 3D pass for the native window and deterministic stills.
-use crate::{error, Result, rig::{Rig,Motion,Part}, scene::{detail,Point,Scene,Surface,Pass},xa::Animation};
+//! Shared pose, surface and picking state. Desktop draws to a texture; the
+//! engine build publishes geometry and pose changes to the host's scene.
+use crate::{error, Result, rig::{Rig,Motion,Part}, scene::{Point,Scene,Surface,Pass},xa::Animation};
+#[cfg(feature = "native")]
+use crate::scene::detail;
 use bytemuck::{Pod,Zeroable};
 use glam::{Mat4,Vec3};
-use std::{borrow::Cow,cell::RefCell,collections::HashMap,ops::Range,sync::Arc};
+use std::{cell::RefCell,collections::HashMap,ops::Range,sync::Arc};
+#[cfg(feature = "native")]
+use std::borrow::Cow;
+#[cfg(feature = "native")]
 use wgpu::{self as w,util::DeviceExt};
+#[cfg(feature = "native")]
+pub use wgpu::{Buffer as VertexBuffer, Queue};
+#[cfg(not(feature = "native"))]
+mod stream;
+#[cfg(not(feature = "native"))]
+pub use stream::*;
+
+#[cfg(feature = "native")]
+pub(crate) fn write_points(queue:&Queue,buffer:&VertexBuffer,offset:usize,points:&[Point]){
+    queue.write_buffer(buffer,(offset*std::mem::size_of::<Point>()) as u64,bytemuck::cast_slice(points));
+}
 use image::RgbaImage;
 
 pub mod contact;
 pub(crate) mod jets;
 
+#[cfg(feature = "native")]
 const COLOR:w::TextureFormat=w::TextureFormat::Rgba8Unorm;
+#[cfg(feature = "native")]
 const DEPTH:w::TextureFormat=w::TextureFormat::Depth32Float;
+#[cfg(feature = "native")]
 const SAMPLES:u32=4;
 
 #[derive(Clone,Copy,Debug)]
@@ -101,8 +121,8 @@ struct PickCache{
 struct PickMesh{
     draw:usize,
     offset:usize,
-    vertices:Vec<Point>,
-    indices:Vec<u32>,
+    vertices:Arc<Vec<Point>>,
+    indices:Arc<Vec<u32>>,
     texture:Arc<RgbaImage>,
     cache:RefCell<PickCache>,
 }
@@ -120,7 +140,7 @@ impl PickMesh{
         let cache=PickCache{bones,inputs:if deformed{vertices.iter().map(|p|p.position).collect()}else{vec![]},
             positions:vec![Vec3::ZERO;vertices.len()],blocks:vec![Bounds::empty();indices.len().div_ceil(PICK_BLOCK)],
             bounds:Bounds::empty(),deformation:Bounds{min:Vec3::ZERO,max:Vec3::ZERO},dirty:true};
-        Self{draw,offset,vertices,indices,texture,cache:RefCell::new(cache)}
+        Self{draw,offset,vertices:Arc::new(vertices),indices:Arc::new(indices),texture,cache:RefCell::new(cache)}
     }
     fn pick(&self,origin:Vec3,direction:Vec3,limit:f32,matrices:&[Mat4],deformed:Option<&[Point]>,surface:Surface)->Option<(f32,Vec3)>{
         let points=deformed.unwrap_or(&self.vertices);
@@ -128,7 +148,7 @@ impl PickMesh{
         let changed=deformed.is_some() && cache.inputs.iter().zip(points).any(|(a,b)|*a!=b.position);
         if changed{
             let mut deformation=Bounds::empty();
-            for ((old,p),base) in cache.inputs.iter_mut().zip(points).zip(&self.vertices){
+            for ((old,p),base) in cache.inputs.iter_mut().zip(points).zip(self.vertices.iter()){
                 *old=p.position;
                 deformation.include(Vec3::from_array(p.position)-Vec3::from_array(base.position));
             }
@@ -231,6 +251,7 @@ fn pick_surfaces<'a>(origin:Vec3,direction:Vec3,matrices:&[Mat4],surfaces:impl I
 
 // Wetness, daylight and effect updates write only the Surface prefix. Optional
 // skin pigments can change independently of both the pose and skin response.
+#[cfg(feature = "native")]
 #[repr(C)]
 #[derive(Clone,Copy,Pod,Zeroable)]
 struct Material{
@@ -245,6 +266,7 @@ struct Material{
 
 // One storage buffer for the actor, shared by all its body draws. No
 // per-material site array or per-frame writes to unmarked scenery.
+#[cfg(feature = "native")]
 #[repr(C)]
 #[derive(Clone,Copy,Pod,Zeroable)]
 struct Stamp{
@@ -255,6 +277,7 @@ struct Stamp{
     run:f32,
     side:f32,
 }
+#[cfg(feature = "native")]
 impl Stamp{
     fn new(spot:crate::intimacy::Spot)->Self{
         let p=spot.rest();
@@ -266,10 +289,12 @@ impl Stamp{
             side:if seed.fract()<0.5{-1.}else{1.}}
     }
 }
+#[cfg(feature = "native")]
 struct StampLayer{
     buffer:w::Buffer,
     last:crate::intimacy::Spots,
 }
+#[cfg(feature = "native")]
 impl StampLayer{
     fn update(&mut self,queue:&w::Queue,spots:&crate::intimacy::Spots){
         let active=spots.active();
@@ -284,10 +309,13 @@ impl StampLayer{
 struct Draw{
     pass:Pass,
     range:Range<u32>,
+    #[cfg(feature = "native")]
     group:w::BindGroup,
+    #[cfg(feature = "native")]
     pub material:w::Buffer,
     pub surface:Surface,
     rendered_surface:Surface,
+    #[cfg(feature = "native")]
     detail:Option<detail::Kind>,
     skin:bool,
     pub part:Part,
@@ -299,10 +327,11 @@ fn is_skin(part:Part,name:&str)->bool{
         name.as_bytes().windows(4).any(|k|k.eq_ignore_ascii_case(b"mimi"))
 }
 impl Draw{
-    fn set_surface(&mut self,queue:&w::Queue,surface:Surface){
+    fn set_surface(&mut self,_queue:&Queue,surface:Surface){
         if self.rendered_surface.color==surface.color && self.rendered_surface.params==surface.params{return}
         self.rendered_surface=surface;
-        queue.write_buffer(&self.material,0,bytemuck::bytes_of(&surface));
+        #[cfg(feature = "native")]
+        _queue.write_buffer(&self.material,0,bytemuck::bytes_of(&surface));
     }
     fn tinted(&self,tint:[f32;3])->Surface{
         let mut surface=self.surface;
@@ -336,7 +365,9 @@ pub struct Object{
     pub preview_unclothed:bool,
     has_player_body:bool,
     contact_light:[[f32;4];2],
+    #[cfg(feature = "native")]
     surface_marks:u32,
+    #[cfg(feature = "native")]
     stamps:Option<Box<StampLayer>>,
     pub rig:Rig,
     pub face:crate::expression::Pose,
@@ -348,10 +379,17 @@ pub struct Object{
     pub motion:Motion,
     pub bank:Option<Arc<Animation>>,
     pub world:Mat4,
+    #[cfg(feature = "native")]
     palette:w::Buffer,
+    #[cfg(feature = "native")]
     group:w::BindGroup,
-    vertices:w::Buffer,
+    vertices:VertexBuffer,
+    #[cfg(feature = "native")]
     indices:w::Buffer,
+    #[cfg(not(feature = "native"))]
+    index_count:usize,
+    #[cfg(not(feature = "native"))]
+    pub(crate) footprint_y:Option<f32>,
     draws:Vec<Draw>,
     pick_meshes:Vec<PickMesh>,
 }
@@ -367,6 +405,12 @@ fn pick_triangle(origin:Vec3,direction:Vec3,a:Vec3,b:Vec3,c:Vec3)->Option<(f32,f
 }
 
 impl Object{
+    fn index_capacity(&self)->usize {
+        #[cfg(feature = "native")]
+        {self.indices.size() as usize / std::mem::size_of::<u32>()}
+        #[cfg(not(feature = "native"))]
+        {self.index_count}
+    }
     pub fn can_switch_player_outfit(&self)->bool{self.has_player_body}
     pub fn draws_player_body(&self)->bool{self.player_view==PlayerView::Full && self.has_player_body && self.player_undressed}
     pub fn draws_player_detail(&self)->bool{
@@ -382,6 +426,7 @@ impl Object{
     }
     /// Marks belong to skin, not outfits. Persist across tint, expression and
     /// wetness updates, including when the marked draw is currently hidden.
+    #[cfg(feature = "native")]
     pub fn marks(&mut self,queue:&w::Queue,marks:crate::intimacy::Marks){
         let legacy=u32::from(marks.blood) | (u32::from(marks.fluid)<<1) | (u32::from(marks.outside)<<2);
         let mut bits=legacy;
@@ -422,7 +467,7 @@ impl Object{
         clothing_hit(self.pick_surface(origin,direction))
     }
 
-    pub fn daylight(&mut self,queue:&w::Queue,hour:f32){
+    pub fn daylight(&mut self,queue:&Queue,hour:f32){
         let Some(bank)=self.bank.as_ref()else{return};
         // The sunset keys occur around 260, midnight around 500.
         let time=10.+990.*(hour+12.).rem_euclid(24.)/24.;
@@ -431,22 +476,21 @@ impl Object{
             if let Some(c)=bank.color(&d.name,time){
                 let mut surface=d.surface;
                 surface.color=(c.truncate()*1.19).min(Vec3::ONE).extend(c.w).to_array();
-                d.rendered_surface=surface;
-                queue.write_buffer(&d.material,0,bytemuck::bytes_of(&surface));
+                d.set_surface(queue,surface);
             }
         }
     }
-    pub(crate) fn write_effect_points(&self,queue:&w::Queue,points:&[Point]){
-        queue.write_buffer(&self.vertices,0,bytemuck::cast_slice(points));
+    pub(crate) fn write_effect_points(&self,queue:&Queue,points:&[Point]){
+        write_points(queue,&self.vertices,0,points);
     }
-    pub(crate) fn write_effect_color(&mut self,queue:&w::Queue,color:glam::Vec4){
+    pub(crate) fn write_effect_color(&mut self,queue:&Queue,color:glam::Vec4){
         for d in &mut self.draws{
             d.set_surface(queue,Surface{color:color.to_array(),..d.surface});
         }
     }
     /// Rebuild from the untinted source, never from the last wet frame. Alpha,
     /// cutouts, clothes, eyes and hair keep their original material response.
-    pub fn skin_response(&mut self,queue:&w::Queue,wet:f32,flush:f32){
+    pub fn skin_response(&mut self,queue:&Queue,wet:f32,flush:f32){
         let Some(style)=&self.style else{return};
         let step=|v:f32|(v.clamp(0.,1.)*64.).round()/64.;
         let (wet,flush)=(step(wet),step(flush));
@@ -463,7 +507,7 @@ impl Object{
             d.set_surface(queue,s);
         }
     }
-    pub fn apply_style(&mut self,queue:&w::Queue,look:&crate::world::Appearance){
+    pub fn apply_style(&mut self,queue:&Queue,look:&crate::world::Appearance){
         self.expression.invalidate();
         self.rig.head_scale=Some(look.head_scale.clamp(0.85,1.15));
         for d in &mut self.draws{
@@ -475,6 +519,7 @@ impl Object{
                 _=>continue,
             };
             d.set_surface(queue,d.tinted(tint));
+            #[cfg(feature = "native")]
             if let Some(kind)=d.detail{
                 let pigment=kind.tints(&look.body);
                 if self.style.as_ref().is_none_or(|old|kind.tints(&old.body)!=pigment){
@@ -485,6 +530,7 @@ impl Object{
         self.style=Some(look.clone());
     }
 }
+#[cfg(feature = "native")]
 struct Target{
     size:[u32;2],
     texture:w::Texture,
@@ -493,6 +539,7 @@ struct Target{
     color:w::TextureView,
     depth:w::TextureView,
 }
+#[cfg(feature = "native")]
 pub struct Renderer{
     pub device:w::Device,
     pub queue:w::Queue,
@@ -507,6 +554,7 @@ pub struct Renderer{
 }
 
 
+#[cfg(feature = "native")]
 impl Target{
     fn new(device:&w::Device,size:[u32;2])->Self{
         let make=|label,format,sample_count,usage|device.create_texture(&w::TextureDescriptor{
@@ -527,10 +575,12 @@ impl Target{
         Self{size,texture,resolved,sampled,color,depth}
     }
 }
+#[cfg(feature = "native")]
 fn buffer_entry(binding:u32,ty:w::BufferBindingType,visibility:w::ShaderStages)->w::BindGroupLayoutEntry{
     w::BindGroupLayoutEntry{binding,visibility,ty:w::BindingType::Buffer{ty,has_dynamic_offset:false,min_binding_size:None},count:None}
 }
 
+#[cfg(feature = "native")]
 impl Renderer{
     pub fn offscreen(size:[u32;2])->Result<Self>{
         let instance=w::Instance::new(&w::InstanceDescriptor::default());
@@ -821,7 +871,7 @@ impl Renderer{
 }
 
 
-#[cfg(test)]
+#[cfg(all(test,feature = "native"))]
 mod tests {
     use super::*;
     use glam::{Quat,Vec2};
@@ -1230,7 +1280,7 @@ mod tests {
         assert_eq!(hit(&back,hole,Vec3::Z),Some(5.));
         assert_eq!(hit(&front,Vec3::new(0.25,0.,0.),Vec3::Z),Some(2.));
         // Repeat addressing, including negative UVs, matches the GPU sampler.
-        for p in &mut front.vertices{p.uv[0]+=2.;p.uv[1]-=3.;}
+        for p in Arc::make_mut(&mut front.vertices){p.uv[0]+=2.;p.uv[1]-=3.;}
         assert_eq!(hit(&front,hole,Vec3::Z),None);
         let mut faded=surface();faded.color[3]=0.01;
         assert_eq!(front.pick(Vec3::new(0.25,0.,0.),Vec3::Z,f32::INFINITY,&[Mat4::IDENTITY],None,faded),None);

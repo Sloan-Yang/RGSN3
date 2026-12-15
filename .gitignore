@@ -1,5 +1,6 @@
 /target/
 /userdata/
+/userdata-bevy/
 /captures/
 /logs/
 *.tmp

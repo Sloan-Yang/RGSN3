@@ -277,6 +277,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "native")]
     #[ignore = "requires the local JS3 installation and wgpu"]
     fn cos2_and_available_override_slots_are_pickable() -> Result<()> {
         let root = std::env::var("RGSN3_ROOT").unwrap_or_else(|_| crate::DEFAULT_ROOT.into());

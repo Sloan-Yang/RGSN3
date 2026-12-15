@@ -1,3 +1,12 @@
+// The desktop binary owns these modules in native builds. An engine host uses
+// the same interaction and pose code, without linking eframe or its GPU device.
+#[cfg(not(feature = "native"))]
+extern crate self as rgsn3;
+#[cfg(not(feature = "native"))]
+pub mod app;
+#[cfg(not(feature = "native"))]
+mod stage;
+
 pub mod io;
 pub mod pp;
 pub mod xx;

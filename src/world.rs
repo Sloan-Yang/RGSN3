@@ -890,6 +890,12 @@ impl World{
         self.rest_for(self.until_morning(r),atlas,r);
     }
     pub fn tick(&mut self,atlas:&Atlas,r:&Rules,input:Input,dt:f32){
+        self.tick_with_motion(atlas,r,input,dt,|_,_,delta|delta);
+    }
+    // The host may sweep against its physical world. Authored step heights,
+    // reservations, doors and NPC separation still use the accepted path.
+    pub fn tick_with_motion(&mut self,atlas:&Atlas,r:&Rules,input:Input,dt:f32,
+        sweep:impl FnOnce(&Person,&Nav,Vec3)->Vec3){
         let input=if self.strike.is_some(){Input::default()}else{input};
         self.advance(dt*r.game_minutes_per_second,r);
         self.tick_strike(atlas,dt);
@@ -907,7 +913,7 @@ impl World{
             let dir=input.direction.normalize();
             let speed=if self.player.activity==Activity::Swim{r.walk_speed}
                 else if input.sprint{r.sprint_speed}else if input.walk{r.walk_speed}else{r.run_speed};
-            let next=self.player_step(nav,dir*speed*dt);
+            let next=self.player_step(nav,sweep(&self.player,nav,dir*speed*dt));
             let p=&mut self.player;
             let blocked=p.jump.is_some() && !nav.body_clear(next,crate::life::PLAYER_RADIUS,STANDING_HEIGHT+p.air_height());
             p.activity=if blocked || next.distance_squared(p.pos)<=0.000001{Activity::Idle}

@@ -193,7 +193,7 @@ impl Deck{
             Err(e)=>{self.status=e.to_string();None}
         }
     }
-    pub(super) fn show(&mut self,ctx:&Context,texture:egui::TextureId,lib:&Library,stage:&Stage,dt:f32)->bool{
+    pub(super) fn show(&mut self,ctx:&Context,texture:Option<egui::TextureId>,lib:&Library,stage:&Stage,dt:f32)->bool{
         if ctx.input(|i|i.key_pressed(Key::Escape)||i.key_pressed(Key::F7)){return false}
         if !self.direct && !ctx.wants_keyboard_input(){
             if pressed(ctx,Key::Num1){self.player_view.toggle_body();self.status.clear();}
@@ -289,7 +289,7 @@ impl Deck{
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test,feature="native"))]
 mod tests{
     use super::*;
 
@@ -329,7 +329,7 @@ mod tests{
             for pressed in [true,false]{
                 raw.events.push(egui::Event::Key{key,physical_key:Some(key),pressed,repeat:false,modifiers:Default::default()});
             }
-            let _=ctx.run(raw,|ctx|{deck.show(ctx,egui::TextureId::User(0),&lib,&stage,0.);});
+            let _=ctx.run(raw,|ctx|{deck.show(ctx,Some(egui::TextureId::User(0)),&lib,&stage,0.);});
             let p=deck.loaded.objects[1].as_ref().unwrap();
             assert_eq!(p.player_view,view);
             assert_eq!(p.draws_player_detail(),view==PlayerView::DetailOnly);
@@ -385,6 +385,7 @@ mod tests{
 /// Exercise the exact same per-group loading, skinning and GPU submission as F7.
 /// Keep output to metrics only. A valid file with no matching joints is not
 /// a successfully animated character.
+#[cfg(feature="native")]
 pub(crate) fn check(lib:&Library)->Result<()> {
     let atlas=Atlas::load(lib)?;
     let world=World::new(lib,&atlas)?;
