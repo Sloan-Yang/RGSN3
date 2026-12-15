@@ -599,7 +599,7 @@ impl Controls{
                 assert!(!game.stage.preview_body && !game.stage.pair_objects(0).unwrap().1.preview_unclothed);
                 self.key(Key::Escape,false);
             }
-            60..=95|160..=180=>self.daily(game,ctx),
+            60..=95|160..=180|260..=267=>self.daily(game,ctx),
             200.. => self.check_family(game,ctx),
             _=>{}
         }

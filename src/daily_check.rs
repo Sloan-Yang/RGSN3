@@ -314,8 +314,52 @@ impl Controls {
             176 if game.page==Page::People && self.age>=5=>{
                 assert!(text(ctx,"清洁度").is_some() && text(ctx,"饥饿").is_some() && text(ctx,"疲劳").is_some());
                 assert!(text(ctx,&format!("{:.0} / 100",100.-n.needs.hygiene)).is_some());
-                if !self.capture(ctx,"resident-status"){return}
-                println!("Control smoke passed: F7/live picking, off-target orbit, reversed views, release and spill, communication + kneeling, zoom, walk/jump, chairs, rotated F70/Q70/Q80 sofa, meal, swimming, sleep/wake, invitation into A40, body editor ({} frames)",self.frames);
+                if self.capture(ctx,"resident-status"){self.click(ctx,"新建并编辑");}
+            }
+            177 if game.page==Page::Studio && self.age>=5=>{
+                assert_eq!(w.npc().unwrap().who.name,"斉藤莉央");
+                self.click(ctx,"00986");
+            }
+            178 if self.age>=4=>self.click(ctx,"111 · 淑妃"),
+            179 if self.age>=5=>{
+                let added=w.npc().unwrap();
+                assert_eq!(added.look.model,"111");
+                assert_eq!(added.who.name,"淑妃");
+                if self.capture(ctx,"controls-new-name"){self.click(ctx,"淑妃");}
+            }
+            180 if self.age>=3=>{
+                self.events.push(Event::Text("夏".into()));
+                self.next();self.step=260;
+            }
+            260 if self.age>=3=>{
+                let name=&w.npc().unwrap().who.name;
+                assert!(name.contains('夏'));
+                self.world=name.as_bytes().to_vec();
+                self.click(ctx,"111");
+            }
+            261 if self.age>=4=>self.click(ctx,"01F · 林黛玉2"),
+            262 if self.age>=5=>{
+                let added=w.npc().unwrap();
+                assert_eq!(added.look.model,"01F");
+                assert_eq!(added.who.name.as_bytes(),self.world);
+                self.click(ctx,"使用原名");
+            }
+            263 if self.age>=3=>{
+                assert_eq!(w.npc().unwrap().who.name,"林黛玉2");
+                self.click(ctx,"撤销");
+            }
+            264 if self.age>=3=>{
+                assert_eq!(w.npc().unwrap().who.name.as_bytes(),self.world);
+                self.click(ctx,"完成");
+            }
+            265 if game.page==Page::Play && self.age>=3=>{
+                let mut saved:World=serde_json::from_slice(&serde_json::to_vec(w).unwrap()).unwrap();
+                let added=saved.npc().unwrap();
+                assert_eq!(added.who.name.as_bytes(),self.world);
+                let card=rgsn3::profile::Card::from_npc(added);
+                let i=card.spawn(&mut saved,&game.atlas,&game.lib).unwrap();
+                assert_eq!(saved.residents[i].who.name.as_bytes(),self.world);
+                println!("Control smoke passed: F7/live picking, off-target orbit, reversed views, release and spill, communication + kneeling, zoom, walk/jump, chairs, rotated F70/Q70/Q80 sofa, meal, swimming, sleep/wake, invitation into A40, body editor, new resident names, rename, undo and cards ({} frames)",self.frames);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);self.next();
             }
             _=>{}

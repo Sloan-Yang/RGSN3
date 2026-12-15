@@ -79,7 +79,8 @@ impl ClothingSmoke{
             raw.events.push(egui::Event::PointerMoved(egui::pos2(screen.right()-80.,screen.center().y)));
         }
         for (key,start) in [(Key::F2,14),(Key::Escape,18),(Key::F2,20),(Key::F8,32),(Key::Space,34),(Key::J,39),(Key::Num3,55),
-            (Key::Num1,62),(Key::Num1,64),(Key::Num2,66),(Key::Num2,68),(Key::Num1,70)]{
+            (Key::Num1,62),(Key::Num1,64),(Key::Num2,66),(Key::Num2,68),(Key::Num1,70),
+            (Key::Num1,72),(Key::Num2,74),(Key::Num2,78),(Key::Num2,80),(Key::Num1,82)]{
             if f==start || f==start+1{
                 raw.events.push(egui::Event::Key{key,physical_key:Some(key),pressed:f==start,repeat:false,modifiers:Default::default()});
             }
@@ -241,15 +242,41 @@ impl ClothingSmoke{
                 game.world.player_detail_hidden=true;
                 game.environment=false;game.orbit=Orbit::portrait();
             }
-            63|65|67|69|71=>{
+            63|65|67|69|71|75|77|79|81|83=>{
                 let image=game.stage.gpu.snapshot().unwrap();
                 let clear=image.get_pixel(0,0);
                 let pixels=image.pixels().filter(|p|*p!=clear).count();
                 assert!(game.world.player_detail_hidden && !game.world.player_undressed && game.world.player_ground.is_none());
                 match self.frame{
                     63=>{assert!(pixels>0);self.full_pixels=pixels;}
-                    65|69=>assert_eq!(pixels,0),
-                    67=>assert!(pixels>0 && pixels<self.full_pixels/8,"isolated layer: {pixels}/{}",self.full_pixels),
+                    65=>{
+                        assert_eq!(pixels,0);
+                        // An unrelated mixed-look resident enters the room before 2.
+                        let n=&mut game.world.residents[0];
+                        n.who.area=game.world.player.area;
+                        n.look.hair_parts[0]="01F".into();
+                    }
+                    67=>{
+                        assert!(game.stage.visible_residents().is_empty());
+                        assert!(pixels>0 && pixels<self.full_pixels/8,"isolated layer: {pixels}/{}",self.full_pixels);
+                        game.world.residents[0].who.area=6;
+                    }
+                    69|79=>assert_eq!(pixels,0),
+                    71=>{
+                        assert_eq!(pixels,self.full_pixels);
+                        game.orbit.distance=2.4;
+                        game.orbit.height=10.8;
+                    }
+                    75=>{
+                        assert!(pixels>0 && game.stage.player_model().draws_player_detail());
+                        game.orbit.first_person=true;
+                        game.orbit.pitch=1.36;
+                        game.orbit.yaw=game.world.player.yaw;
+                    }
+                    77|81=>{
+                        assert!(pixels>0 && game.stage.player_model().draws_player_detail());
+                        game.orbit=Orbit::portrait();
+                    }
                     _=>assert_eq!(pixels,self.full_pixels),
                 }
                 println!("Player view {:?}: {pixels} pixels",game.player_view);
@@ -268,7 +295,7 @@ impl ClothingSmoke{
                 println!("Clothing UI · {path}");self.received+=1;
             }
         }
-        if self.frame==71{
+        if self.frame==83{
             assert_eq!(self.received,Self::SHOTS.len(),"missing clothing screenshots");
             println!("Clothing native smoke passed: hover, drag, editor, paired/linked, floor mesh, save/load, movement and owner pickup");
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);

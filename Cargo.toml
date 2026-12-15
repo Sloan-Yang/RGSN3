@@ -8,7 +8,6 @@ description = "Rust runtime for local JS3 data"
 eframe = { version = "=0.31.1", default-features = false, features = ["default_fonts", "wgpu", "x11"] }
 wgpu = { version = "=24.0.5", default-features = false, features = ["wgsl", "dx12"] }
 bytemuck = { version = "1", features = ["derive"] }
-crc32fast = "1"
 glam = { version = "0.30", features = ["bytemuck", "serde"] }
 image = { version = "0.25", default-features = false, features = ["bmp", "tga", "png", "jpeg"] }
 encoding_rs = "0.8"

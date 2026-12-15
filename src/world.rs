@@ -489,7 +489,7 @@ impl World{
                 .into_iter().map(|offset|nav.travel(pos,offset,1.7))
                 .find(|&p|p.distance(pos)>=4. && (p.y-pos.y).abs()<1. && nav.clear(pos,p))
                 .unwrap_or_else(||nav.spawn(1));
-            let mut npc=Npc::new(lib,id,Person::new("澪".into(),area,p,yaw(pos-p)),0)?;
+            let mut npc=Npc::new(lib,id,Person::new(lib.resident_name(id).into(),area,p,yaw(pos-p)),0)?;
             if lib.outfits.get("COS2").is_some_and(has_outerwear){
                 npc.look.outfit="COS2".into();
                 npc.outfits[0]="COS2".into();
@@ -610,7 +610,7 @@ impl World{
         if self.places_used()>=MAX_RESIDENTS{return Err(error("住户名额已满（包含预留的新生儿名额）"))}
         let i=self.residents.len();
         let pos=atlas.entry(self.player.area,None,i+1);
-        let person=Person::new(model.into(),self.player.area,pos,yaw(self.player.pos-pos));
+        let person=Person::new(lib.resident_name(model).into(),self.player.area,pos,yaw(self.player.pos-pos));
         let mut n=Npc::new(lib,model,person,i)?;
         n.who.family.id=self.next_resident_id();
         self.residents.push(n);

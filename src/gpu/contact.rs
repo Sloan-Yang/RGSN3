@@ -19,7 +19,7 @@ use std::mem::size_of;
 pub struct Contact {
     shapes: [Shape; 2],
     sweep: Sweep,
-    applied: Option<(Route, f32, f32)>,
+    applied: Option<(Route, f32, f32, f32)>,
 }
 
 #[derive(Clone, Copy)]
@@ -30,11 +30,14 @@ struct SurfacePoint {
 struct Key {
     rest: SurfacePoint,
     goal: SurfacePoint,
+    lift: f32,
 }
 struct Run {
     mesh: usize,
     start: usize,
     keys: Vec<Key>,
+    // Local indices of the one-ring neighbourhood of the moving relief.
+    faces: Vec<[usize; 3]>,
 }
 struct Shape {
     anchor: Point,
@@ -82,8 +85,70 @@ fn write(queue: &wgpu::Queue, buffer: &wgpu::Buffer, mesh: &mut PickMesh, start:
     );
 }
 
+// AXM2 has two polar islands. Work in their intrinsic coordinates: distance
+// from the centre in XYZ changes substantially as the artist's folds open.
+// The last rows of both islands and their welded boundaries stay untouched.
+fn relief(uv: Vec2, route: Route) -> f32 {
+    let cy = if route == Route::Anal { 1536. } else { 512. };
+    let q = (uv * Vec2::new(2688., 2048.) - Vec2::new(2368., cy)) / Vec2::new(240., -359.);
+    let r = q.length();
+    if r >= 0.75 { return 0.; }
+    let band = |at: f32, width: f32| (-((r - at) / width).powi(2)).exp();
+    let crest = match route {
+        Route::Vaginal => {
+            let side = q.x / r.max(0.1);
+            let pad = side.abs() * (1. + 0.16 * side + 0.28 * q.y);
+            let ridge = 0.405 + 0.019 * side + 0.028 * (q.y * 9.).sin();
+            pad * (0.039 * band(ridge, 0.086) - 0.013 * band(0.522, 0.056)
+                + 0.025 * band(0.651, 0.105)) + 0.012 * band(0.355, 0.089)
+        }
+        Route::Anal => {
+            let phi = q.y.atan2(q.x);
+            let folds = (13. * phi + 0.42 * (4. * phi).sin() + 3. * r).sin()
+                + 0.43 * (19. * phi - 2.61 * r).sin();
+            0.026 * band(0.432, 0.116) - 0.010 * folds * band(0.478, 0.157)
+                - 0.007 * band(0.61, 0.065)
+        }
+    };
+    let wall = ease((r - 0.19) / 0.14);
+    (crest * wall - 0.048 * (1. - wall)) * ease((0.75 - r) / 0.11)
+}
+
+impl Run {
+    fn prepare_faces(&mut self, mesh: &PickMesh) {
+        if !self.keys.iter().any(|k| k.lift != 0.) { return; }
+        let end = self.start + self.keys.len();
+        for tri in mesh.indices.chunks_exact(3) {
+            let face = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
+            if face.iter().all(|&i| (self.start..end).contains(&i)) {
+                let ids = face.map(|i| i - self.start);
+                if ids.iter().any(|&i| self.keys[i].lift != 0.) { self.faces.push(ids); }
+            }
+        }
+    }
+
+    // Reconstruct normals from the posed patch itself. The input normals
+    // remain intact at the UV split and are restored exactly on exit.
+    fn shade(&self, dst: &mut [Point]) {
+        for &ids in &self.faces {
+            let [a,b,c] = ids.map(|i| Vec3::from(dst[i].position));
+            let n = (b - a).cross(c - a);
+            for i in ids {
+                if self.keys[i].lift != 0. {
+                    dst[i].normal = (Vec3::from(dst[i].normal) + n).to_array();
+                }
+            }
+        }
+        for (v,k) in dst.iter_mut().zip(&self.keys) {
+            if k.lift != 0. {
+                v.normal = Vec3::from(v.normal).try_normalize().unwrap_or(k.goal.n).to_array();
+            }
+        }
+    }
+}
+
 impl Shape {
-    fn read(r: &mut Reader<'_>, ax: &mut Object, body: &Body, groups: &[(usize, usize)]) -> Result<Self> {
+    fn read(r: &mut Reader<'_>, ax: &mut Object, body: &Body, groups: &[(usize, usize)], route: Route) -> Result<Self> {
         let locate = |id: usize| {
             let mut offset = 0;
             for &(mesh, len) in groups {
@@ -113,22 +178,24 @@ impl Shape {
             let mut goal = Point { position: r.vec3()?.to_array(), normal: r.vec3()?.to_array(), ..v };
             fitting::pelvis(&mut goal, body.hips - 1., body.waist - 1.);
             let point = |v: Point| SurfacePoint { p: v.position.into(), n: v.normal.into() };
-            let key = Key { rest: point(v), goal: point(goal) };
+            let key = Key { rest: point(v), goal: point(goal), lift: relief(v.uv.into(), route) };
             // The axial turn has compact support and moves points only in YZ.
             let margin = Vec3::new(0., 0.5, 0.5);
             let bounds = &mut mesh.cache.get_mut().deformation;
             bounds.include(key.goal.p - key.rest.p - margin);
             bounds.include(key.goal.p - key.rest.p + margin);
             if !runs.last().is_some_and(|run| run.mesh == m && run.start + run.keys.len() == i) {
-                runs.push(Run { mesh: m, start: i, keys: Vec::new() });
+                runs.push(Run { mesh: m, start: i, keys: Vec::new(), faces: Vec::new() });
             }
             runs.last_mut().unwrap().keys.push(key);
         }
+        for run in &mut runs { run.prepare_faces(&ax.pick_meshes[run.mesh]); }
         Ok(Self { anchor, runs })
     }
 
-    fn apply(&self, queue: &wgpu::Queue, ax: &mut Object, weight: f32, tilt: f32) {
+    fn apply(&self, queue: &wgpu::Queue, ax: &mut Object, weight: f32, tilt: f32, roll: f32) {
         let pivot = Vec3::from(self.anchor.position);
+        let lift = Vec3::from(self.anchor.normal) * roll;
         for run in &self.runs {
             let mesh = &mut ax.pick_meshes[run.mesh];
             for (v, key) in mesh.vertices[run.start..].iter_mut().zip(&run.keys) {
@@ -138,7 +205,7 @@ impl Shape {
                     v.normal = a.n.to_array();
                     continue;
                 }
-                let mut p = a.p.lerp(b.p, weight);
+                let mut p = a.p.lerp(b.p, weight) + lift * key.lift;
                 let mut n = a.n.lerp(b.n, weight);
                 // Rotate the wall toward the approaching surface. Fade the
                 // rotation to zero before the surrounding skin leaves the key.
@@ -153,8 +220,9 @@ impl Shape {
                     p = pivot + turn * d;
                 }
                 v.position = p.to_array();
-                v.normal = n.normalize_or_zero().to_array();
+                v.normal = if key.lift != 0. { [0.; 3] } else { n.normalize_or_zero().to_array() };
             }
+            if weight > 0. && !run.faces.is_empty() { run.shade(&mut mesh.vertices[run.start..]); }
             write(queue, &ax.vertices, mesh, run.start, run.keys.len());
         }
     }
@@ -290,6 +358,26 @@ impl Sweep {
         last.position = pole.to_array();
         last.normal = tangent.to_array();
         bounds.include(pole);
+        // The transported normal alone misses the changing radius, taper
+        // and curvature. Use adjacent meridians of the final sweep, wrapping
+        // across the duplicated UV column. Keep the rounded pole normal.
+        let stride = self.stride;
+        let sides = stride - 1;
+        for start in (stride..self.profile.len()-stride).step_by(stride) {
+            for j in 0..sides {
+                let i = start + j;
+                let p = |k: usize| Vec3::from(points[k].position);
+                let around = p(i + 1) - p(if j == 0 { i + sides - 1 } else { i - 1 });
+                let along = p(i + stride) - p(i - stride);
+                let authored = Vec3::from(points[i].normal);
+                if let Some(n) = around.cross(along).try_normalize() {
+                    if n.dot(authored) > 0. {
+                        points[i].normal = authored.lerp(n, 0.82).normalize().to_array();
+                    }
+                }
+            }
+            points[start + sides].normal = points[start].normal;
+        }
         if let Some(bone) = mesh.cache.get_mut().bones.iter_mut().find(|b| b.index == self.root) {
             bone.bounds = bounds;
         }
@@ -346,8 +434,12 @@ impl Path {
         if z > self.station {
             center += self.end.normalize_or_zero() * self.depth * ((z - self.station) / (2.248 - self.station));
         }
-        // Retain the tapered cap. Only compress the tissue near the rim.
-        let scale = 1. + (self.width / radius.max(0.223) - 1.) * self.seat * ease((z - self.station + 0.5) / 0.45);
+        // A local shoulder leads into the compression band. Retain a fraction
+        // of the source profile instead of flattening it to one diameter.
+        let offset = z - self.station;
+        let seal = ease((offset + 0.39) / 0.35);
+        let shoulder = ease((offset + 0.68) / 0.37) * (1. - seal);
+        let scale = 1. + self.seat * (0.043 * shoulder + 0.87 * seal * (self.width / radius.max(0.223) - 1.));
         (center, tangent, scale)
     }
 }
@@ -372,7 +464,10 @@ impl Contact {
                 return Err(error("接触形态与当前体型网格不符"));
             }
         }
-        let shapes = [Shape::read(&mut r, ax, &look.body, &groups)?, Shape::read(&mut r, ax, &look.body, &groups)?];
+        let shapes = [
+            Shape::read(&mut r, ax, &look.body, &groups, Route::Vaginal)?,
+            Shape::read(&mut r, ax, &look.body, &groups, Route::Anal)?,
+        ];
         let sweep = Sweep::read(&mut r, player)?;
         if r.left() != 0 {
             return Err(error("接触形态数据长度不符"));
@@ -398,13 +493,16 @@ impl Contact {
         // Share the approach angle between the two surfaces, especially for
         // the nearly tangential P10/P31 banks. Never use the camera's axes.
         let tilt = (target.dot(along).atan2(-target.dot(normal)) * 0.46).clamp(-0.78, 0.78) * weight;
-        let next = (weight > 0.).then_some((route, weight, tilt));
+        // As the key seats, the inner wall deepens and the outer crest rolls
+        // with axial load. No spring integrator: scrubbing and pause are exact.
+        let roll = weight * (0.55 + 0.57 * load + 0.38 * (1. - weight));
+        let next = (weight > 0.).then_some((route, weight, tilt, roll));
         if self.applied != next {
-            if let Some((old, _, _)) = self.applied.filter(|&(old, _, _)| old != route || next.is_none()) {
-                self.shapes[index(old)].apply(queue, ax, 0., 0.);
+            if let Some((old, _, _, _)) = self.applied.filter(|&(old, _, _, _)| old != route || next.is_none()) {
+                self.shapes[index(old)].apply(queue, ax, 0., 0., 0.);
             }
             if next.is_some() {
-                self.shapes[index(route)].apply(queue, ax, weight, tilt);
+                self.shapes[index(route)].apply(queue, ax, weight, tilt, roll);
             }
             self.applied = next;
         }
@@ -413,6 +511,10 @@ impl Contact {
         let outward = normal * tilt.cos() - along * tilt.sin();
         let width = (if route == Route::Anal { 0.21 } else { 0.218 }) * hips.min(1.) * pressure;
         self.sweep.update(queue, sx, Path::new(natural, target, outward, amount, width));
+        sx.contact_light = [
+            root.transform_point3(target).extend(width).to_array(),
+            root.transform_vector3(outward).normalize_or_zero().extend(weight).to_array(),
+        ];
     }
 }
 

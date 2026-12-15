@@ -6,6 +6,8 @@ struct Camera {
     key: vec4<f32>,
     emitters: array<vec4<f32>, 4>,
     radiance: array<vec4<f32>, 4>,
+    contact: vec4<f32>,
+    contact_axis: vec4<f32>,
 }
 struct Material {
     color: vec4<f32>,
@@ -344,6 +346,25 @@ fn scenery(v: Fragment, tex: vec3<f32>, base: vec3<f32>, n: vec3<f32>,
     }
     let amount = select(0.10, 0.28, kind > 0.5);
     col = col * (1.0 - amount * min(weight, 1.0)) + base * fill_light * amount / max(1.0, weight);
+    // Short-range occlusion and a narrow reflected edge in the moving
+    // surface frame. Use depth as well as radius to avoid a painted ring.
+    if (camera.contact_axis.w > 0. && (material.player_detail != 0u || kind > 1.5)) {
+        let offset = v.world - camera.contact.xyz;
+        if (dot(offset,offset) < 0.36) {
+            let axis = camera.contact_axis.xyz;
+            let height = dot(offset,axis);
+            let radial = offset - height*axis;
+            let gap = length(radial) - camera.contact.w;
+            let across = normalize(radial + vec3(0.000001));
+            let facing = select(-dot(norm,across), -dot(norm,axis), material.player_detail != 0u);
+            let reach = 1. - smoothstep(0.015,0.18,abs(height) + 0.82*abs(gap));
+            let fold = smoothstep(-0.72,0.75,facing);
+            let shadow = reach * (0.22 + 0.32*fold);
+            let sheen = pow(max(0.,dot(norm,normalize(key+view))),54.) * (1. - reach) *
+                (1. - smoothstep(0.07,0.28,abs(gap)+abs(height)));
+            col += camera.contact_axis.w * (vec3(0.16,0.13,0.12)*sheen - col*shadow*vec3(0.81,1.,0.97));
+        }
+    }
     // Bounded highlight response; key.w is zero for disabled or absent glare.
     let peak = max(max(col.r,col.g),col.b);
     col += col * smoothstep(0.68,1.12,peak) * min(camera.key.w * 0.12, 0.23);

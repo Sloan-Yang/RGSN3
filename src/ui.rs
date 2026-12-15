@@ -168,6 +168,9 @@ impl Game{
                 });
             }
         }
+        self.draw_notice(ctx);
+    }
+    pub(super) fn draw_notice(&self,ctx:&Context){
         if self.notice.1>0.{
             Area::new("toast".into()).order(Order::Foreground).anchor(Align2::CENTER_TOP,vec2(0.,26.)).interactable(false).show(ctx,|ui|{
                 card(12,229).show(ui,|ui|{ui.set_max_width(440.);ui.label(Text::new(&self.notice.0).color(WHITE).size(16.));});
@@ -182,7 +185,8 @@ impl Game{
             painter.circle_filled(screen.center(),1.5,WHITE);
         }
         if self.options.markers{
-            for (i,n) in self.world.residents.iter().enumerate().filter(|(_,n)|self.world.visible_in_play(&n.who)){
+            for &i in self.stage.visible_residents(){
+                let n=&self.world.residents[i];
                 if self.world.carried_by(i).is_some(){continue}
                 let h=match n.who.activity{Activity::Rest|Activity::FloorLie=>5.,a if a.fixed()=>16.5,_=>21.7};
                 let height=if n.who.is_minor(){rgsn3::rig::family_pose::child_height(n.who.family.age as u8)/19.}else{n.look.height};
@@ -852,7 +856,7 @@ impl Game{
         ui.separator();
         if self.family_tab{self.family_panel(ui);return}
         ui.horizontal(|ui|{
-            combo(ui,"新住户",&mut self.model,self.lib.characters.keys());
+            if let Some(id)=resident_picker(ui,"新住户",&self.lib,&self.model){self.model.clone_from(id);}
             if ui.button("新建并编辑").clicked(){
                 self.previous_selection=self.world.selected;
                 match self.world.add(&self.lib,&self.atlas,&self.model){
@@ -1056,8 +1060,18 @@ impl Game{
                         0=>{
                             caption(ui,"个人资料");
                             family_panel::pregnancy_status(ui,&n.who,self.world.minutes);
-                            field(ui,"名字",&mut n.who.name);
-                            combo(ui,"模型",&mut look.model,self.lib.characters.keys());
+                            let original=self.lib.resident_name(&look.model);
+                            ui.horizontal(|ui|{
+                                ui.label("名字");
+                                ui.add(egui::TextEdit::singleline(&mut n.who.name).desired_width(166.).char_limit(32));
+                                if ui.small_button("使用原名").clicked(){original.clone_into(&mut n.who.name);}
+                            });
+                            if let Some(id)=resident_picker(ui,"模型",&self.lib,&look.model){
+                                if n.who.name==original || n.who.name==look.model || n.who.name.trim().is_empty(){
+                                    self.lib.resident_name(id).clone_into(&mut n.who.name);
+                                }
+                                look.model.clone_from(id);
+                            }
                             ui.horizontal(|ui|{
                                 ui.label("性格");
                                 for t in Temper::values(){ui.selectable_value(&mut n.temper,t,t.label());}
@@ -1326,6 +1340,17 @@ mod clothing_tests{
         assert!(n.look.removed_parts.is_empty());
     }
 }
+fn resident_picker<'a>(ui:&mut Ui,label:&str,lib:&'a Library,model:&str)->Option<&'a String>{
+    egui::ComboBox::from_label(label).width(173.).selected_text(model).show_ui(ui,|ui|{
+        let mut selected=None;
+        for id in lib.characters.keys(){
+            let name=lib.resident_name(id);
+            let text=if name==id{id.clone()}else{format!("{id} · {name}")};
+            if ui.selectable_label(model==id,text).clicked(){selected=Some(id);}
+        }
+        selected
+    }).inner.flatten()
+}
 fn combo<'a>(ui:&mut Ui,label:&str,val:&mut String,items:impl IntoIterator<Item=&'a String>){
     egui::ComboBox::from_label(label).width(173.).selected_text(if val.is_empty(){"默认"}else{val.as_str()}).show_ui(ui,|ui|{
         for s in items{ui.selectable_value(val,s.clone(),if s.is_empty(){"默认"}else{s.as_str()});}
@@ -1446,7 +1471,8 @@ fn help(ui:&mut Ui){
             ("F7","动作库：中文搜索、逐段预览、直接进入具体sex动作"),
             ("F4   /   F12","隐藏界面、保存无界面照片"),
             ("F5   /   F6   /   F9","快速保存、世界存档、快速读取"),
-            ("2","切换男主局部显隐；按 1 隐藏全身后，按 2 可单独显示，再按隐藏"),
+            ("1 → 2","隐藏男主后，按 2 单独显示或隐藏局部；按 1 恢复原穿搭"),
+            ("2","全身显示时，切换男主局部显隐；穿衣时保留选择"),
             ("3","主角脱下衣服 / 穿回衣服（与住户换装独立）"),
             ("1   /   4   /   5   /   6   /   7","人物、场景、操作面板、准星、名字"),
             ("F11   /   Esc","全屏、菜单或返回"),

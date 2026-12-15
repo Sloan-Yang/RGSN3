@@ -143,9 +143,41 @@ fn relations(bytes:&[u8])->Result<Vec<Link>>{
     Ok(links)
 }
 
+fn identity_bytes(path:&Path)->Option<Vec<u8>>{
+    let data=read(path).ok()?;
+    (data.len()==2831 && data[..4]==101u32.to_le_bytes()).then_some(data)
+}
+
+pub(crate) fn resident_name(path:&Path)->Option<String>{
+    let data=identity_bytes(path)?;
+    identity_name(&data[2179..2307])
+}
+
+// Version 101 stores two independently terminated, inverted 64-byte fields.
+fn identity_name(fields:&[u8])->Option<String>{
+    let mut raw=Vec::with_capacity(fields.len());
+    for field in fields.chunks_exact(64){
+        let end=field.iter().position(|&b|b==255).unwrap_or(field.len());
+        let word=&field[..end];
+        if !raw.is_empty() && !word.is_empty() && raw.is_ascii() && word.iter().all(|&b|(!b).is_ascii()){
+            raw.push(b' ');
+        }
+        raw.extend(word.iter().map(|&b|!b));
+    }
+    let mut name=crate::io::text(&raw);
+    // Some Japanese cards also decode as valid GBK, but lose all their kana.
+    let kana=|c:char|matches!(c,'ぁ'..='ん'|'ァ'..='ヶ');
+    if !name.contains(kana) && std::str::from_utf8(&raw).is_err(){
+        if let Some(jp)=encoding_rs::SHIFT_JIS.decode_without_bom_handling_and_without_replacement(&raw){
+            if jp.contains(kana){name=jp.into_owned();}
+        }
+    }
+    let name=name.trim();
+    (!name.is_empty() && !name.contains('�') && !name.contains(char::is_control)).then(||name.to_owned())
+}
+
 pub fn read_identity(path:&Path,details:&mut Details){
-    let Ok(data)=read(path) else{return};
-    if data.len()!=2831 || data[..4]!=101u32.to_le_bytes(){return}
+    let Some(data)=identity_bytes(path) else{return};
     let mut reader=Reader::new(&data[2091..]);
     if let (Ok(month),Ok(day),Ok(_),Ok(voice))=(reader.u32(),reader.u32(),reader.u32(),reader.u32()){
         details.voice_id=voice.checked_add(1);
@@ -214,6 +246,23 @@ pub fn restore_bonds(w:&mut crate::world::World){
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn resident_card_names_keep_both_fields_and_ignore_padding(){
+        for (encoding,a,b,expected) in [
+            (encoding_rs::GBK,"斉藤","莉央",Some("斉藤莉央")),
+            (encoding_rs::GBK,"赤夜","萌香",Some("赤夜萌香")),
+            (encoding_rs::SHIFT_JIS,"小山","エルスティン",Some("小山エルスティン")),
+            (encoding_rs::GBK,"Mitsuru","Kirijo",Some("Mitsuru Kirijo")),
+            (encoding_rs::GBK,"","澪",Some("澪")),
+            (encoding_rs::GBK," ","",None),
+        ]{
+            let mut fields=[255;128];
+            for (offset,word) in [(0,a),(64,b)]{
+                for (slot,byte) in fields[offset..].iter_mut().zip(encoding.encode(word).0.iter()){*slot=!*byte;}
+            }
+            assert_eq!(identity_name(&fields).as_deref(),expected);
+        }
+    }
     #[test]
     fn clocks_are_independently_validated(){
         let bytes:Vec<_>=[2u32,24,0,0,0,4,19,24,30,0].into_iter().flat_map(u32::to_le_bytes).collect();

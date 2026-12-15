@@ -116,7 +116,7 @@ impl Linked {
         if !n.who.can_date_player(&w.player){return Err(error("当前住户仅支持日常互动"))}
         let sources=links::table(lib)?;
         let source=sources.get(code).ok_or_else(||error(format!("缺少动作组 {code}")))?;
-        let mut loaded=Loaded::load(source,stage,lib,&n.look,true)?;
+        let mut loaded=Loaded::load(source,stage,lib,&n.look)?;
         link_graph::validate(code,&loaded.banks)?;
         link_graph::clip_duration(&loaded.banks,slot)?;
         let session=Session::direct(code,slot,route,&n.look.model,&n.habits)?;
@@ -139,7 +139,7 @@ impl Linked {
         let (p,a)=stage.pair_objects(i).ok_or_else(||error("等待角色载入"))?;
         let look=&w.residents[i].look;
         let resident_scale=Mat4::from_scale(Vec3::new(look.width,look.height,look.width));
-        let mut loaded=Loaded::load(&link.source,stage,lib,look,true)?;
+        let mut loaded=Loaded::load(&link.source,stage,lib,look)?;
         link.validate(&loaded.banks)?;
         let machine=link.machine()?;
         if w.hug.is_some_and(|h|h.reclining && h.kind==rgsn3::duet::Embrace::BedFront){
@@ -196,7 +196,7 @@ impl Linked {
         let root=if self.direct || w.player.activity==Activity::Rest{self.root}
             else if space::on_seat(self.session.graph().code()){space::leave_seat(nav,&w.player,look.width,!standing)?}
             else{space::place(nav,self.root,look.width,!standing)?};
-        let loaded=Loaded::load(source,stage,lib,look,true)?;
+        let loaded=Loaded::load(source,stage,lib,look)?;
         link_graph::validate(code,&loaded.banks)?;
         self.session.change_posture(code)?;
         self.replace_actors(loaded,None)?;
@@ -289,7 +289,7 @@ impl Linked {
                     && (self.release!=ReleaseWindow::Idle || self.effects.has_jets()){return Ok(true)}
                 let source=self.sources.get(code).ok_or_else(||error(format!("缺少连接目标 {code}")))?;
                 let machine=Machine::arrive(code,next,intro)?;
-                let loaded=Loaded::load(source,stage,lib,&w.residents[self.partner].look,true)?;
+                let loaded=Loaded::load(source,stage,lib,&w.residents[self.partner].look)?;
                 link_graph::validate(code,&loaded.banks)?;
                 link_graph::clip_duration(&loaded.banks,machine.clip())?;
                 self.switch(loaded,machine,None)?;

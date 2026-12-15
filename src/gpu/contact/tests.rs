@@ -138,6 +138,15 @@ fn installed_paired_surfaces_follow_both_routes_and_reset() -> Result<()> {
                 if code == "p40" {
                     gpu.draw_posed(&camera, &mut [&mut ax]);
                     let fit = gpu.snapshot()?;
+                    // Same opening, pose, camera and light: the local relief
+                    // itself must be visible, not just the large shape key.
+                    let (_, weight, tilt, _) = pair.applied.unwrap();
+                    pair.shapes[side].apply(&gpu.queue, &mut ax, weight, tilt, 0.);
+                    gpu.draw_posed(&camera, &mut [&mut ax]);
+                    let unrolled = gpu.snapshot()?;
+                    let relief = fit.pixels().zip(unrolled.pixels())
+                        .filter(|(a,b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 5)).count();
+                    assert!(relief > 30, "{model} {route:?}: unresolved relief ({relief} pixels)");
                     pair.update(&gpu.queue, &mut ax, &mut sx, pulse, 0.);
                     gpu.draw_posed(&camera, &mut [&mut ax]);
                     let rest = gpu.snapshot()?;
@@ -147,7 +156,7 @@ fn installed_paired_surfaces_follow_both_routes_and_reset() -> Result<()> {
                         .filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 6))
                         .count();
                     assert!(coverage > 100, "no visible {route:?} deformation: {coverage}");
-                    println!("{code} {route:?} changed pixels: {coverage}");
+                    println!("{model} {code} {route:?} changed pixels: {coverage}, relief: {relief}");
                 }
             }
             let leave = if code.starts_with('p') {

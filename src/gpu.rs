@@ -54,12 +54,12 @@ impl Camera{
         Uniform{vp:self.vp(aspect).to_cols_array(),eye:self.eye.extend(1.).to_array(),
             daylight:tint.extend(sun).to_array(),
             fog:(tint*Vec3::new(0.74,0.85,0.97)).extend(if self.inside{850.}else{3100.}).to_array(),
-            key:[0.4,0.78,0.52,0.],emitters:[[0.;4];4],radiance:[[0.;4];4]}
+            key:[0.4,0.78,0.52,0.],emitters:[[0.;4];4],radiance:[[0.;4];4],contact_light:[[0.;4];2]}
     }
 }
 #[repr(C)]
 #[derive(Clone,Copy,Pod,Zeroable)]
-struct Uniform{vp:[f32;16],eye:[f32;4],daylight:[f32;4],fog:[f32;4],key:[f32;4],emitters:[[f32;4];4],radiance:[[f32;4];4]}
+struct Uniform{vp:[f32;16],eye:[f32;4],daylight:[f32;4],fog:[f32;4],key:[f32;4],emitters:[[f32;4];4],radiance:[[f32;4];4],contact_light:[[f32;4];2]}
 
 const PICK_BLOCK:usize=128*3;
 #[derive(Clone,Copy)]
@@ -335,6 +335,7 @@ pub struct Object{
     pub player_detail_hidden:bool,
     pub preview_unclothed:bool,
     has_player_body:bool,
+    contact_light:[[f32;4];2],
     surface_marks:u32,
     stamps:Option<Box<StampLayer>>,
     pub rig:Rig,
@@ -717,7 +718,7 @@ impl Renderer{
         let has_player_body=draws.iter().any(|d|d.part==Part::PlayerBody)
             && draws.iter().any(|d|d.part==Part::PlayerOutfit);
         Ok(Object{player_view:PlayerView::Full,player_undressed:false,player_detail_hidden:false,preview_unclothed:false,has_player_body,
-            surface_marks:0,stamps,rig:scene.rig,effects:scene.effects,cloth,bank,style:None,
+            contact_light:[[0.;4];2],surface_marks:0,stamps,rig:scene.rig,effects:scene.effects,cloth,bank,style:None,
             expression,face:Default::default(),light:None,motion:Motion::new(1),world:Mat4::IDENTITY,
             palette,vertices,indices,draws,pick_meshes,group})
     }
@@ -745,6 +746,10 @@ impl Renderer{
         }
         if let Some(g)=objects.iter().filter(|o|o.effects.enabled).find_map(|o|o.effects.glare){
             state.key[3]=g.gain*g.spread;
+        }
+        // No floating contact shadow when the player layer is hidden.
+        if let Some(sx)=objects.iter().find(|o|o.contact_light[1][3]>0. && o.draws_player_detail()){
+            state.contact_light=sx.contact_light;
         }
         self.queue.write_buffer(&self.camera,0,bytemuck::bytes_of(&state));
         for o in objects.iter_mut(){

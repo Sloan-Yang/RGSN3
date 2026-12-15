@@ -392,7 +392,8 @@ impl Stage{
         if !trial{
             if let Some((_,_,area))=&mut self.area{objects.push(area);}
             for (i,a) in self.residents.iter_mut().enumerate(){
-                if i!=partner && w.residents.get(i).is_some_and(|n|n.who.area==w.player.area && n.who.can_date_player(&w.player)){
+                if i!=partner && w.residents.get(i).is_some_and(|n|n.who.area==w.player.area && n.who.can_date_player(&w.player)
+                    && (sx.player_view!=PlayerView::DetailOnly || n.allows_isolated_detail())){
                     if let Some(actor)=a.as_mut().filter(|a|a.youth.is_none()){self.visible_residents.push(i);objects.push(&mut actor.object);}
                 }
             }
@@ -441,6 +442,7 @@ impl Stage{
         hit
     }
     pub(crate) fn player_model(&self)->&Object{&self.player}
+    pub(crate) fn visible_residents(&self)->&[usize]{&self.visible_residents}
     pub(crate) fn asleep(&self,w:&World)->bool{
         self.player.motion.clip==305 && self.player.motion.seconds>=0.25 &&
             w.sleep_partner.is_none_or(|i|self.pair_objects(i).is_some_and(|(_,a)|a.motion.clip==333 && a.motion.seconds>=0.25))
@@ -533,7 +535,7 @@ impl Stage{
         let active=|i:usize|{
             let q=&w.residents[i].who;
             if studio{return i==w.selected && !q.is_minor()}
-            w.visible_in_play(q)
+            w.visible_in_play(q) && (player!=PlayerView::DetailOnly || w.residents[i].allows_isolated_detail())
         };
         for (i,n) in w.residents.iter().enumerate(){
             if !active(i){continue}
@@ -680,7 +682,7 @@ impl Stage{
         self.player.player_undressed=w.player_undressed;
         self.player.player_detail_hidden=w.player_detail_hidden;
         self.player.marks(&self.gpu.queue,w.player.marks);
-        self.player.player_view=if studio || camera.eye.distance_squared(p.pos+Vec3::Y*12.)<=9. {
+        self.player.player_view=if studio || player==PlayerView::Full && camera.eye.distance_squared(p.pos+Vec3::Y*12.)<=9. {
             PlayerView::Hidden
         }else{player};
         let show_player=self.player.player_view!=PlayerView::Hidden;

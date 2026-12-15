@@ -26,15 +26,12 @@ pub struct Location{
 pub struct Character{
     pub archive:Archive,
     pub outfits:Vec<String>,
-    head_crc:OnceLock<Option<u32>>,
+    name:OnceLock<Option<String>>,
 }
 
 impl Character{
     pub fn new(archive:Archive,outfits:Vec<String>)->Self{
-        Self{archive,outfits,head_crc:OnceLock::new()}
-    }
-    pub(crate) fn original_head_crc(&self)->Option<u32>{
-        *self.head_crc.get_or_init(||self.archive.read("head.xx").ok().map(|head|crc32fast::hash(&head)))
+        Self{archive,outfits,name:OnceLock::new()}
     }
 }
 
@@ -177,11 +174,16 @@ impl Library{
         if lib.maps.is_empty(){return Err(error("地图列表为空，请检查游戏目录"))}
         Ok(lib)
     }
+    pub fn resident_name<'a>(&'a self,id:&'a str)->&'a str{
+        if id=="sample_004"{return "澪"}
+        let Some(c)=self.characters.get(id) else{return id};
+        c.name.get_or_init(||legacy::resident_name(&c.archive.path.with_extension("js3csi")))
+            .as_deref().unwrap_or(id)
+    }
     // Resolve the surface and its vertex-indexed keys together, including
     // after changing only a borrowed face or one of the three hair pieces.
     fn body_visual(&self,look:&crate::world::Appearance)->Option<&Archive>{
-        let pack=&self.visuals.get(&look.model)?.archive;
-        (!pack.has("contact.bin") || look.adult_sources(self)).then_some(pack)
+        self.visuals.get(&look.model).map(|v| &v.archive)
     }
     pub fn contact_pack(&self,look:&crate::world::Appearance)->Option<&Archive>{
         self.body_visual(look).filter(|a|a.has("contact.bin"))

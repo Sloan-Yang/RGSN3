@@ -670,6 +670,8 @@ impl Game{
         if pressed(ctx,Key::Num1){
             self.player_view.toggle_body();
             self.pair_gesture.reset();
+            if self.player_view==PlayerView::Hidden{self.toast("男主已隐藏 · 2 单独显示局部 · 1 恢复全身");}
+            else{self.toast("男主已恢复 · 1 隐藏全身");}
         }
         if pressed(ctx,Key::Num3){self.set_player_outfit(!self.world.player_undressed);}
         if pressed(ctx,Key::Num2){
@@ -686,14 +688,11 @@ impl Game{
         }
     }
 
-    // Re-evaluate after the simulation tick: the visible cast can change
-    // without a key event (arrival, birth or a change of appearance).
     fn check_player_view(&mut self){
-        if self.player_view!=PlayerView::DetailOnly{return}
-        let w=&self.world;
-        if w.player.is_minor() || w.residents.iter().any(|n|w.visible_in_play(&n.who) && !n.allows_isolated_detail(&self.lib)){
+        if self.player_view==PlayerView::DetailOnly &&
+            !self.world.allows_player_isolation(self.linked.as_ref().map(|link|link.partner)){
             self.player_view=PlayerView::Hidden;
-            self.toast("当前场景不支持单独显示局部");
+            self.toast("当前互动对象不支持单独显示局部 · 按 1 恢复全身");
         }
     }
 
@@ -955,6 +954,7 @@ impl Game{
         let blurred=self.smoke.is_none() && self.options.pause_on_blur && !ctx.input(|i|i.focused);
         let volumes=[self.options.env_volume,self.options.fx_volume,self.options.voice_volume];
         if !blurred{self.panel_keys(ctx);}
+        self.notice.1-=dt;
         if self.linked.is_some(){
             self.player_outfit_keys(ctx);
             self.check_player_view();
@@ -974,7 +974,7 @@ impl Game{
                 if self.trial.is_none(){self.world.reward_link(link.partner,link.pulse,&self.rules);}
                 self.scene_camera=Some(camera);
                 let hit=if dragging{None}else{self.scene_sample(ctx,false).and_then(|(_,hit)|hit)};
-                if self.hud{self.subtitle(ctx);}
+                if self.hud{self.subtitle(ctx);self.draw_notice(ctx);}
                 self.clothing_hint(ctx,hit);
                 self.linked.as_ref().unwrap().draw_cursor(ctx,self.hip_zone(hit),&self.stage,camera,self.player_view==PlayerView::Full);
             }
@@ -990,7 +990,6 @@ impl Game{
             if self.deck.is_some(){return}
         }
         self.elapsed+=dt;
-        self.notice.1-=dt;
         if self.page==Page::Play{
             if let Some(msg)=self.world.family_notice.take(){self.toast(msg);}
         }
@@ -1051,15 +1050,19 @@ impl Game{
                 s.renderer.write().update_egui_texture_from_wgpu_texture(&s.device,self.stage.gpu.view(),wgpu::FilterMode::Linear,self.texture);
             }
         }
+        self.check_player_view();
         let studio=self.page==Page::Studio;
-        let orbit=if studio{&self.portrait}else{&self.orbit};
+        let orbit=if studio{&self.portrait}
+            else if self.player_view==PlayerView::DetailOnly && self.orbit.watch &&
+                self.world.npc().is_some_and(|n|!n.allows_isolated_detail()){
+                &Orbit{watch:false,..self.orbit}
+            }else{&self.orbit};
         let camera=orbit.camera(&self.lib,&self.atlas,&self.world,if studio{(PANEL+40.)/screen.height()}else{0.},
                                 self.options.fov,self.options.clip);
         let camera=self.wake_view(camera);
         let camera=self.floor_view(ctx,camera);
-        self.check_player_view();
         let view=View{world:&self.world,nav:&self.atlas.maps[&self.world.player.area],camera:&camera,preview:studio.then_some(self.clip),
-            player:if self.orbit.first_person{PlayerView::Hidden}else{self.player_view},environment:self.environment || studio,
+            player:if self.orbit.first_person && self.player_view==PlayerView::Full{PlayerView::Hidden}else{self.player_view},environment:self.environment || studio,
             dt:if studio || !blurred && (skipping || self.page==Page::Sleep){dt}else if active{dt*self.rate}else{0.}};
         self.scene_camera=None;
         if let Err(e)=self.stage.draw(&self.lib,view){
